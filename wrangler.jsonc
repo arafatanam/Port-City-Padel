@@ -12,7 +12,7 @@
       "binding": "DB",
       "database_name": "port-city-padel",
       // Replace with the id from `npx wrangler d1 create port-city-padel` (see DEPLOY.md).
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "ff7a4872-ace7-4d0d-90d8-05dda9e0c95f",
       "migrations_dir": "migrations"
     }
   ],
