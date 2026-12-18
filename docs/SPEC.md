@@ -64,11 +64,15 @@ Levels: **Beginner → Intermediate → Advanced → Pro**. Player picks their o
 - Email + **6-digit one-time code** (no password). Phone number saved on the profile.
 - Later, if SMS is approved: phone number + SMS code.
 
-## Install
-- PWA, installable on Android (Chrome "Install app" prompt) and iPhone (Safari → Share → Add to Home Screen, with an in-app guide).
+## Install (the normal way in)
+- On phones, the website shows an install screen until it's opened from the home screen: iPhone steps (Safari → Share → Add to Home Screen), Android "Install app" button or ⋮ steps, links to the club's tutorial videos (set in Desk → Prices), and help for in-app browsers (Messenger, Instagram…). A small "Continue in the browser" link remains for edge cases.
+- Login happens inside the installed app (on iPhone the home-screen app doesn't share the browser's login).
+- Computers skip the install screen (staff).
 
 ## Notifications
-- Email now (Cloudflare Email Service). SMS later, if the client approves.
+- Push notifications to the installed app. Asked once after the first login; a card on Home and Profile when they're off; "Send a test notification" in Profile.
+- Every game message goes by push. People without notifications on get it by email instead. Login codes are always email.
+- Updates: no offline cache, so the app always loads the latest version; an open app reloads when it comes back on screen or shows "New version ready".
 
 ## Hosting — all on Cloudflare
 - One Worker: API (Hono) + the React app as static assets.
@@ -80,4 +84,4 @@ Levels: **Beginner → Intermediate → Advanced → Pro**. Player picks their o
 - Block the court for maintenance or events.
 
 ## Not in scope
-- Change logs, player-entered match results, "book again next week", tournament brackets, push notifications, online payment gateway (until the merchant account exists), SMS.
+- Change logs, player-entered match results, "book again next week", tournament brackets, online payment gateway (until the merchant account exists), SMS.

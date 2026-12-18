@@ -21,10 +21,12 @@
   // Every 5 minutes: release unpaid holds, close open spots 30 min before, send 2-hour reminders.
   "triggers": { "crons": ["*/5 * * * *"] },
   "vars": {
-    "MAIL_FROM": "noreply@portcitypadel.com",
-    "APP_URL": "https://portcitypadel.com"
+    // Change to noreply@<your domain> once the domain is bought and onboarded in Email Service.
+    "MAIL_FROM": "noreply@portcitypadel.com"
   },
-  // CLUB_ADMINS and COURT_MANAGERS (comma-separated emails) are set as secrets in the dashboard, so they are not in the repo.
+  // Set in the dashboard (Settings > Variables and Secrets), not in the repo:
+  //   CLUB_ADMINS, COURT_MANAGERS  comma-separated emails (secrets)
+  //   VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY  push notification keys from `npm run vapid` (private one as a secret)
   "keep_vars": true,
   "observability": { "enabled": true }
 }

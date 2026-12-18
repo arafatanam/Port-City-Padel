@@ -105,7 +105,7 @@ function Pending() {
           </div>
           <p className="muted small" style={{ margin: 0 }}>Check the bKash app for this TrxID and amount before confirming.</p>
           <div className="row">
-            <button className="btn danger" onClick={() => confirm('Release this slot? The host gets an email.') && act(b.id, 'reject')}>Not found</button>
+            <button className="btn danger" onClick={() => confirm('Release this slot? The host is notified.') && act(b.id, 'reject')}>Not found</button>
             <button className="btn" onClick={() => act(b.id, 'confirm')}>Received</button>
           </div>
         </section>
@@ -122,6 +122,8 @@ function Prices({ settings, onSaved }: { settings: Record<string, string>; onSav
     ['racket_price', 'Racket rent per booking (৳)', 'numeric'],
     ['ball_price', 'Balls, per can/set (৳)', 'numeric'],
     ['bkash_number', 'Club bKash number', 'tel'],
+    ['tutorial_ios', 'iPhone install video link', 'url'],
+    ['tutorial_android', 'Android install video link', 'url'],
   ];
   async function save(e: React.FormEvent) {
     e.preventDefault(); setMsg('');

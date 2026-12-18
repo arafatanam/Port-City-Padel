@@ -62,7 +62,7 @@ export function BookingBody({ b, me, staff, reload, settings }: {
   async function cancel() {
     const credit = b.status === 'confirmed' ? cancelGivesCredit(b.start_at) : true;
     const msg = credit
-      ? 'Cancel this booking? Your deposit comes back as credit. Everyone in the game gets an email.'
+      ? 'Cancel this booking? Your deposit comes back as credit. Everyone in the game is notified.'
       : 'Less than 1 hour to go: the deposit will NOT come back. Cancel anyway?';
     if (!confirm(msg)) return;
     try { await api(`/bookings/${b.id}/cancel`, { body: {} }); reload(); go('#/'); } catch (e) { setErr((e as Error).message); }
@@ -70,7 +70,7 @@ export function BookingBody({ b, me, staff, reload, settings }: {
 
   async function leave() {
     const msg = canDropFree(b.start_at)
-      ? "Drop out of this game? You won't owe anything, and the host gets an email."
+      ? "Drop out of this game? You won't owe anything, and the host is notified."
       : `Less than ${FREE_DROP_MINUTES} minutes to go. Your spot opens to others, but you still owe your share unless someone takes it. Drop out anyway?`;
     if (!confirm(msg)) return;
     try { await api(`/bookings/${b.id}/leave`, { body: {} }); reload(); go('#/'); } catch (e) { setErr((e as Error).message); }
@@ -145,7 +145,7 @@ export function BookingBody({ b, me, staff, reload, settings }: {
             <h2>Find {b.plays + b.spots.length === MAX_PLAYERS - 1 ? 'a 4th' : 'another'} player</h2>
             <LevelPick value={spotLevel} onChange={setSpotLevel} label="Lowest level you want" />
             <button className="btn" onClick={() => run(api(`/bookings/${b.id}/spots`, { body: { min_level: spotLevel } }))}>
-              Email {LEVELS[spotLevel - 1]}+ players
+              Notify {LEVELS[spotLevel - 1]}+ players
             </button>
             <span className="muted small">Spots close {SPOT_CLOSE_MINUTES} minutes before the game.</span>
           </section>

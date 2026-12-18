@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, type Me } from '../api.ts';
 import { go } from '../ui.tsx';
+import { NotificationsCard } from './Setup.tsx';
 import { LEVELS, MAX_PLAYERS, clock, hours, taka } from '../shared/rules.ts';
 
 type Row = { id: number; play_date: string; start_min: number; duration_min: number; status: string; held_until: number | null; host_id: number; open_spots: number };
@@ -10,15 +11,12 @@ type Wait = { id: number; play_date: string; start_min: number; duration_min: nu
 export const dayLabel = (d: string) =>
   new Date(d + 'T12:00:00Z').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
 
-const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent);
-const installed = matchMedia('(display-mode: standalone)').matches || (navigator as any).standalone;
 
 export default function Home({ me }: { me: Me }) {
   const [rows, setRows] = useState<Row[] | null>(null);
   const [spots, setSpots] = useState<Spot[]>([]);
   const [waits, setWaits] = useState<Wait[]>([]);
   const [err, setErr] = useState('');
-  const [hideTip, setHideTip] = useState(localStorage.getItem('hideInstallTip') === '1');
   const load = useCallback(() => {
     api<Row[]>('/bookings/mine').then(setRows).catch(() => setRows([]));
     api<Spot[]>('/spots').then(setSpots).catch(() => {});
@@ -42,18 +40,7 @@ export default function Home({ me }: { me: Me }) {
         {me.credit > 0 && <span className="badge lime" style={{ alignSelf: 'flex-start' }}>{taka(me.credit)} credit ready to use</span>}
       </section>
 
-      {!installed && !hideTip && (
-        <section className="card">
-          <div className="between"><h2>Add to home screen</h2>
-            <button className="btn ghost small" onClick={() => { localStorage.setItem('hideInstallTip', '1'); setHideTip(true); }}>Hide</button>
-          </div>
-          <p className="muted" style={{ margin: 0 }}>
-            {isIos
-              ? 'In Safari, tap the Share button, then "Add to Home Screen". It opens like an app.'
-              : 'In Chrome, tap ⋮ then "Install app" (or "Add to Home screen").'}
-          </p>
-        </section>
-      )}
+      <NotificationsCard />
 
       <section className="stack">
         <h2>Your games</h2>
@@ -77,7 +64,7 @@ export default function Home({ me }: { me: Me }) {
         <h2>Open games for you</h2>
         {err && <p className="error" role="alert">{err}</p>}
         {spots.length === 0 ? (
-          <div className="card empty">No open spots right now. When a host needs a {LEVELS[me.level - 1]} player, you'll get an email.</div>
+          <div className="card empty">No open spots right now. When a host needs a {LEVELS[me.level - 1]} player, you'll get a notification.</div>
         ) : spots.map((s) => (
           <div key={s.id} className="card">
             <div className="between">
@@ -100,7 +87,7 @@ export default function Home({ me }: { me: Me }) {
             <div key={w.id} className="card" style={{ flexDirection: 'row', alignItems: 'center' }}>
               <span style={{ flex: 1 }}>
                 <b>{dayLabel(w.play_date)} · {clock(w.start_min)}</b><br />
-                <span className="muted small">{hours(w.duration_min)} · {w.notified ? 'It freed up! Book it fast.' : "We'll email you if it frees up."}</span>
+                <span className="muted small">{hours(w.duration_min)} · {w.notified ? 'It freed up! Book it fast.' : "We'll notify you if it frees up."}</span>
               </span>
               <button className="btn ghost small" onClick={() => api(`/waitlist/${w.id}`, { method: 'DELETE' }).then(load)}>Remove</button>
             </div>

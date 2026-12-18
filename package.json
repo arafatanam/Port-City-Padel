@@ -5,7 +5,8 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
-    "test": "node --test src/shared/*.test.ts",
+    "test": "node --test src/shared/*.test.ts worker/*.test.ts",
+    "vapid": "node scripts/vapid.mjs",
     "db:local": "wrangler d1 migrations apply port-city-padel --local",
     "db:remote": "wrangler d1 migrations apply port-city-padel --remote",
     "deploy": "npm run build && wrangler deploy"

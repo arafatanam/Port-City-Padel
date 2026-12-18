@@ -37,7 +37,7 @@ function Tournaments({ me }: { me: Me }) {
   const load = useCallback(() => { api<Tournament[]>('/tournaments').then(setList); }, []);
   useEffect(load, [load]);
   if (!list) return <p className="muted">Loading…</p>;
-  if (!list.length) return <div className="card empty">No tournaments yet. You'll get an email when the Club Admin announces one.</div>;
+  if (!list.length) return <div className="card empty">No tournaments yet. You'll get a notification when the Club Admin announces one.</div>;
   return (
     <>
       {list.map((t) => open === t.id ? <TournamentDetail key={t.id} id={t.id} me={me} onClose={() => { setOpen(null); load(); }} /> : (

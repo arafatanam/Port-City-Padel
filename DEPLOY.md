@@ -1,59 +1,58 @@
 # Deploy Port City Padel on Cloudflare (from GitHub)
 
-After this setup, every push to `main` on GitHub rebuilds and redeploys the site automatically.
+Every push to `main` rebuilds and redeploys automatically. Installed apps on phones pick up the new version the next time they're opened (see "Updates" below).
 
-## 1. Domain
-Cloudflare dashboard → **Domain Registration → Register Domains** → buy the domain (e.g. `portcitypadel.com`).
-
-## 2. Database (D1)
+## 1. Database (D1) — needed before the first deploy works
 1. Dashboard → **Storage & Databases → D1 SQL Database → Create**.
-2. Name: `port-city-padel`. Location: **Asia-Pacific** (closest to Bangladesh).
+2. Name: `port-city-padel`. Location: **Asia-Pacific**.
 3. Copy the **Database ID**.
-4. On GitHub, open `wrangler.jsonc` → ✏️ edit:
-   - `database_id`: paste the ID
-   - `MAIL_FROM`: `noreply@<your domain>`
-   - `APP_URL`: `https://<your domain>`
-5. Commit to `main`.
+4. On GitHub, open `wrangler.jsonc` → ✏️ edit → replace `00000000-0000-0000-0000-000000000000` with the ID → **Commit to main**.
 
-## 3. Connect GitHub → Cloudflare Workers
-1. Dashboard → **Workers & Pages → Create → Import a repository**.
-2. Connect GitHub and allow access to `Port-City-Padel`. Select the repo.
-3. Settings:
-   - **Project name:** `port-city-padel` (must match `name` in `wrangler.jsonc`)
-   - **Build command:** `npm run build`
-   - **Deploy command:** `npx wrangler d1 migrations apply port-city-padel --remote && npx wrangler deploy`
-   - Root directory: `/` (default)
-4. **Create and deploy.** The first build takes 1–2 minutes.
+## 2. Build settings
+Worker `port-city-padel` → **Settings → Build**:
+- **Build command:** `npm run build`
+- **Deploy command:** `npx wrangler d1 migrations apply port-city-padel --remote && npx wrangler deploy`
 
-The deploy command creates and updates the database tables on every deploy (safe to repeat).
-If the build log says the token lacks D1 permission: Worker → **Settings → Build → API token** → edit it to add *D1: Edit*, then retry the build.
+The deploy command creates/updates the database tables on every deploy (safe to repeat). If the log says the API token lacks D1 permission: **Settings → Build → API token** → edit it to add *D1: Edit*, then retry.
 
-## 4. Who is staff (secrets)
-Worker → **Settings → Variables and Secrets → Add** (type **Secret**):
+## 3. Variables and secrets
+Worker → **Settings → Variables and Secrets → Add**:
 
-| Name | Value |
-|---|---|
-| `CLUB_ADMINS` | Club Admin emails, comma-separated |
-| `COURT_MANAGERS` | Court Manager emails, comma-separated |
+| Name | Type | Value |
+|---|---|---|
+| `CLUB_ADMINS` | Secret | Club Admin emails, comma-separated |
+| `COURT_MANAGERS` | Secret | Court Manager emails, comma-separated |
+| `VAPID_PUBLIC_KEY` | Text | from `npm run vapid` (run once on your computer) |
+| `VAPID_PRIVATE_KEY` | Secret | from the same `npm run vapid` run |
 
-People get the role the next time they log in. After that, a Club Admin can also change roles in **Desk → Players**.
+Generate the push keys once and never change them: changing them switches off notifications for everyone until they reopen the app.
 
-## 5. Email (login codes and notifications)
-1. Switch to the **Workers Paid** plan ($5/month). On the free plan, email only reaches verified addresses.
-2. Dashboard → **Compute → Email Service → Email Sending → Onboard Domain** → pick your domain. Cloudflare adds the DNS records itself (takes 5–15 minutes).
+Your app address until the domain is bought: Worker → **Settings → Domains & Routes** shows the `…workers.dev` URL.
 
-Until this is done, nobody can log in, because login codes are sent by email.
+## 4. Login codes before the domain exists
+Login codes are sent by email, and Cloudflare can only send email from a domain you own. Until then:
+- **Testing only:** add a Text variable `DEV_LOG_CODES` = `1`. Codes are then written to Worker → **Logs** instead of emailed, so you can log in yourself. Remove it before real players use the app.
 
-## 6. Custom domain
-Worker → **Settings → Domains & Routes → Add → Custom domain** → `portcitypadel.com` (and `www.` if you want).
+## 5. When the domain is bought
+1. Dashboard → **Domain Registration → Register Domains** → buy it.
+2. **Compute → Email Service → Email Sending → Onboard Domain** → pick it (DNS records are added for you, 5–15 min).
+3. Switch to **Workers Paid** ($5/month) so email reaches everyone, not just verified addresses.
+4. In `wrangler.jsonc` set `MAIL_FROM` to `noreply@<your domain>`, commit.
+5. Worker → **Settings → Domains & Routes → Add → Custom domain** → your domain.
+6. Remove `DEV_LOG_CODES`.
 
-## 7. First run
-1. Open your domain on a phone, log in with a Club Admin email.
-2. **Desk → Prices:** set the club's bKash number and ball price, and check the court price (৳3,000/hour) and racket price (৳250).
-3. Add the app to your home screen to check it installs.
+People who installed the app from the `workers.dev` address must reinstall it from the new domain (it counts as a different app). Best to buy the domain before inviting players.
+
+## 6. First run
+1. Open the address on your phone → follow the install steps → open the app from the home screen → log in with a Club Admin email.
+2. Allow notifications, then **Profile → Send a test notification**.
+3. **Desk → Prices:** set the club's bKash number, ball price, and the links to your iPhone and Android tutorial videos (they appear on the install screen).
+
+## Updates
+- No app store: the app on each phone is the website.
+- When you push to GitHub, Cloudflare deploys in 1–2 minutes.
+- An app that's closed loads the new version next time it's opened. An app that's open reloads itself when it comes back to the screen, or shows "New version ready · tap to update".
+- Home-screen icon and app name changes can take a few days to show on Android and need a reinstall on iPhone. Everything else updates right away.
 
 ## Logs
-Worker → **Observability / Logs** shows errors, including failed emails.
-
-## Local development
-See `README.md`.
+Worker → **Observability / Logs**: errors, failed notifications and emails.

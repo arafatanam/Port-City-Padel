@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { api, type Me } from '../api.ts';
 import { LevelPick, go } from '../ui.tsx';
 import { LEVELS, taka } from '../shared/rules.ts';
+import { NotificationsCard } from './Setup.tsx';
+import { permission } from '../pwa.ts';
 
 export function Login({ onDone }: { onDone: () => void }) {
   const [email, setEmail] = useState('');
@@ -51,6 +53,7 @@ export function Profile({ me, first, onDone }: { me: Me; first?: boolean; onDone
   const [level, setLevel] = useState(me.level);
   const [err, setErr] = useState('');
   const [saved, setSaved] = useState(false);
+  const [test, setTest] = useState('');
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
@@ -76,11 +79,16 @@ export function Profile({ me, first, onDone }: { me: Me; first?: boolean; onDone
       {err && <p className="error" role="alert">{err}</p>}
       {saved && !first && <p className="muted" role="status">Saved.</p>}
       <button className="btn">{first ? 'Continue' : 'Save'}</button>
+      {!first && <NotificationsCard />}
       {!first && (
         <div className="card">
           <div className="between"><span>Email</span><span className="muted">{me.email}</span></div>
           <div className="between"><span>Credit</span><span style={{ fontWeight: 800 }}>{taka(me.credit)}</span></div>
           <div className="between"><span>Level</span><span className="badge">{LEVELS[me.level - 1]}</span></div>
+          {permission() === 'granted' && (
+            <button type="button" className="btn ghost" onClick={() => api('/push/test', { body: {} }).then(() => setTest('Sent. It should arrive in a few seconds.'))}>Send a test notification</button>
+          )}
+          {test && <p className="muted" role="status">{test}</p>}
           <button type="button" className="btn ghost" onClick={() => api('/auth/logout', { body: {} }).then(() => location.reload())}>Log out</button>
         </div>
       )}

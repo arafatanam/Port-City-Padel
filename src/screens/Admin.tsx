@@ -182,7 +182,7 @@ function NewTournament({ onDone }: { onDone: () => void }) {
         {busy && <SlotGrid date={date} dur={dur} busy={busy} value={start} onPick={setStart} />}
       </div>
       {err && <p className="error" role="alert">{err}</p>}
-      <button className="btn" disabled={start === null || f.name.trim().length < 3} onClick={save}>Publish and email players</button>
+      <button className="btn" disabled={start === null || f.name.trim().length < 3} onClick={save}>Publish and notify players</button>
     </section>
   );
 }
@@ -210,7 +210,7 @@ function ManageTournament({ id, onClose }: { id: number; onClose: () => void }) 
         {t.status !== 'finished' && t.status !== 'cancelled' && <button className="chip" onClick={() => status('finished')}>Mark finished</button>}
         {t.status === 'finished' && <button className="chip" onClick={() => status('closed')}>Undo finished</button>}
         {t.status !== 'cancelled' && t.status !== 'finished' && (
-          <button className="chip" onClick={() => confirm('Cancel the tournament? Entrants get an email and the court is freed.') && status('cancelled')}>Cancel</button>
+          <button className="chip" onClick={() => confirm('Cancel the tournament? Entrants are notified and the court is freed.') && status('cancelled')}>Cancel</button>
         )}
       </div>
       {err && <p className="error" role="alert">{err}</p>}

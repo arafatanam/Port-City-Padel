@@ -87,7 +87,7 @@ export default function Book({ me, onBooked }: { me: Me; onBooked: () => void })
 
   async function joinWaitlist() {
     setErr(''); setNote('');
-    try { await api('/waitlist', { body: { date, start_min: waitFor, duration_min: dur } }); setNote(`You're on the waitlist for ${clock(waitFor!)}. We'll email you if it frees up.`); setWaitFor(null); }
+    try { await api('/waitlist', { body: { date, start_min: waitFor, duration_min: dur } }); setNote(`You're on the waitlist for ${clock(waitFor!)}. We'll notify you if it frees up.`); setWaitFor(null); }
     catch (x) { setErr((x as Error).message); }
   }
 
@@ -136,7 +136,7 @@ export default function Book({ me, onBooked }: { me: Me; onBooked: () => void })
         {waitFor !== null && (
           <div className="card">
             <b>{clock(waitFor)} is taken.</b>
-            <span className="muted">Join the waitlist and we'll email you if it frees up.</span>
+            <span className="muted">Join the waitlist and we'll notify you if it frees up.</span>
             <button className="btn ghost" onClick={joinWaitlist}>Join waitlist</button>
           </div>
         )}
@@ -153,14 +153,14 @@ export default function Book({ me, onBooked }: { me: Me; onBooked: () => void })
           ))}
           {others.length + spots < MAX_PLAYERS - 1 && <AddPlayer taken={others.flatMap((o) => (o.user_id ? [o.user_id] : []))} onAdd={(o) => setOthers([...others, o])} />}
         </div>
-        <p className="muted small" style={{ margin: 0 }}>Members you add get an email. Guests don't need an account.</p>
+        <p className="muted small" style={{ margin: 0 }}>Members you add get a notification. Guests don't need an account.</p>
       </section>
 
       {others.length < MAX_PLAYERS - 1 && (
         <section className="stack" aria-label="Find players">
           <h2>5 · Need more players?</h2>
           <div className="card">
-            <span className="muted">We email everyone at the level you pick. First to tap Join gets the spot.</span>
+            <span className="muted">We notify everyone at the level you pick. First to tap Join gets the spot.</span>
             <div className="chips">
               {Array.from({ length: MAX_PLAYERS - others.length }, (_, n) => (
                 <button key={n} className="chip" aria-pressed={spots === n} onClick={() => setSpots(n)} disabled={n > 0 && !spotsAllowed}>
