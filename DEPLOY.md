@@ -20,8 +20,8 @@ Worker → **Settings → Variables and Secrets → Add**:
 
 | Name | Type | Value |
 |---|---|---|
-| `CLUB_ADMINS` | Secret | Club Admin emails, comma-separated |
-| `COURT_MANAGERS` | Secret | Court Manager emails, comma-separated |
+| `CLUB_ADMIN_PIN` | Secret | 6 digits: opens the Club Admin portal |
+| `COURT_MANAGER_PIN` | Secret | a different 6 digits: opens the Court Manager portal |
 | `VAPID_PUBLIC_KEY` | Text | from `npm run vapid` (run once on your computer) |
 | `VAPID_PRIVATE_KEY` | Secret | from the same `npm run vapid` run |
 
@@ -44,7 +44,7 @@ Login codes are sent by email, and Cloudflare can only send email from a domain 
 People who installed the app from the `workers.dev` address must reinstall it from the new domain (it counts as a different app). Best to buy the domain before inviting players.
 
 ## 6. First run
-1. Open the address on your phone → follow the install steps → open the app from the home screen → log in with a Club Admin email.
+1. Open the address on your phone → follow the install steps → open the app from the home screen → log in, then **Profile → Staff access** and enter the Club Admin PIN.
 2. Allow notifications, then **Profile → Send a test notification**.
 3. **Desk → Prices:** set the club's bKash number, ball price, and the links to your iPhone and Android tutorial videos (they appear on the install screen).
 

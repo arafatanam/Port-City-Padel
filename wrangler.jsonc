@@ -25,7 +25,7 @@
     "MAIL_FROM": "noreply@portcitypadel.com"
   },
   // Set in the dashboard (Settings > Variables and Secrets), not in the repo:
-  //   CLUB_ADMINS, COURT_MANAGERS  comma-separated emails (secrets)
+  //   CLUB_ADMIN_PIN, COURT_MANAGER_PIN  6-digit staff PINs (secrets)
   //   VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY  push notification keys from `npm run vapid` (private one as a secret)
   "keep_vars": true,
   "observability": { "enabled": true }

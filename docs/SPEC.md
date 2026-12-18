@@ -17,6 +17,8 @@ Mobile-first web app (installable PWA) for booking **O2 Padel** at **Oxygen Spor
 | **Club Admin** | players and levels, rankings (set after tournament matches), tournaments, promo codes, everything else |
 | **Court Manager** | court price, racket/ball prices, extras on bookings, mark payments received, day view, walk-ins, block slots |
 
+Staff access: log in, then Profile → Staff access → 6-digit PIN (one PIN per role). The account keeps the role; the Club Admin can remove it in Desk → Players. 5 wrong PINs lock the account's PIN entry for an hour.
+
 Levels: **Beginner → Intermediate → Advanced → Pro**. Player picks their own; Club Admin can change it.
 
 ## Court hours and slots

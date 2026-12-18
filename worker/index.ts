@@ -10,8 +10,8 @@ import { sendPush, pushHostAllowed } from './push.ts';
 type Env = {
   DB: D1Database;
   EMAIL?: { send(msg: { to: string; from: string; subject: string; text: string }): Promise<unknown> };
-  CLUB_ADMINS?: string;
-  COURT_MANAGERS?: string;
+  CLUB_ADMIN_PIN?: string;
+  COURT_MANAGER_PIN?: string;
   MAIL_FROM: string;
   APP_URL?: string;
   DEV_LOG_CODES?: string;
@@ -108,13 +108,10 @@ app.post('/auth/verify', async (c) => {
     await q(c.env, 'UPDATE login_codes SET attempts = attempts + 1 WHERE email = ?', email).run();
     return fail(c, 400, 'Wrong code.');
   }
-  const list = (s = '') => s.split(',').map((x) => x.trim().toLowerCase()).filter(Boolean);
-  const role = list(c.env.CLUB_ADMINS).includes(email) ? 'club_admin'
-    : list(c.env.COURT_MANAGERS).includes(email) ? 'court_manager' : null;
   const token = crypto.randomUUID() + crypto.randomUUID();
   const user = await q(c.env,
-    `INSERT INTO users (email, role, created_at) VALUES (?, COALESCE(?, 'player'), ?)
-     ON CONFLICT(email) DO UPDATE SET role = COALESCE(?, role) RETURNING id`, email, role, now(), role).first<{ id: number }>();
+    `INSERT INTO users (email, created_at) VALUES (?, ?) ON CONFLICT(email) DO UPDATE SET email = email RETURNING id`,
+    email, now()).first<{ id: number }>();
   await c.env.DB.batch([
     q(c.env, 'DELETE FROM login_codes WHERE email = ?', email),
     q(c.env, 'INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)', await sha256(token), user!.id, now() + SESSION_DAYS * 86400_000),
@@ -161,6 +158,25 @@ app.put('/me', async (c) => {
   if (!levelOk(level)) return fail(c, 400, 'Pick your level.');
   await q(c.env, 'UPDATE users SET name = ?, phone = ?, level = ? WHERE id = ?', n, p, level, c.get('user').id).run();
   return c.json({ ok: true });
+});
+
+// Staff PIN: turns this account into Club Admin or Court Manager. 5 wrong tries lock it for an hour.
+app.post('/staff/unlock', async (c) => {
+  const me = c.get('user') as User & { pin_tries: number; pin_locked_until: number };
+  const { pin } = await c.req.json<{ pin: string }>();
+  if (!/^\d{6}$/.test(String(pin))) return fail(c, 400, 'Enter the 6-digit PIN.');
+  // Count the try before checking it, so parallel guesses can't get past the limit.
+  const ok = await q(c.env,
+    `UPDATE users SET pin_tries = CASE WHEN pin_tries >= 5 THEN 1 ELSE pin_tries + 1 END,
+       pin_locked_until = CASE WHEN pin_tries = 4 THEN ? ELSE pin_locked_until END
+     WHERE id = ? AND pin_locked_until <= ?`, now() + 60 * MIN, me.id, now()).run();
+  if (!ok.meta.changes) return fail(c, 429, 'Too many wrong PINs. Try again in an hour.');
+  const hash = await sha256(String(pin));
+  const matches = async (env?: string) => !!env && /^\d{6}$/.test(env) && (await sha256(env)) === hash;
+  const role = (await matches(c.env.CLUB_ADMIN_PIN)) ? 'club_admin' : (await matches(c.env.COURT_MANAGER_PIN)) ? 'court_manager' : null;
+  if (!role) return fail(c, 403, 'Wrong PIN.');
+  await q(c.env, 'UPDATE users SET role = ?, pin_tries = 0, pin_locked_until = 0 WHERE id = ?', role, me.id).run();
+  return c.json({ role });
 });
 
 // ---------- push notifications ----------

@@ -14,8 +14,8 @@ npm test                # booking, price, split and timing rules
 ```
 Create `.dev.vars` (not committed):
 ```
-CLUB_ADMINS=admin@test.local
-COURT_MANAGERS=desk@test.local
+CLUB_ADMIN_PIN=<6 digits>
+COURT_MANAGER_PIN=<6 digits>
 DEV_LOG_CODES=1
 APP_URL=http://localhost:5173
 ```

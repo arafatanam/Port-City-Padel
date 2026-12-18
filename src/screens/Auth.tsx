@@ -80,6 +80,7 @@ export function Profile({ me, first, onDone }: { me: Me; first?: boolean; onDone
       {saved && !first && <p className="muted" role="status">Saved.</p>}
       <button className="btn">{first ? 'Continue' : 'Save'}</button>
       {!first && <NotificationsCard />}
+      {!first && <StaffAccess me={me} onDone={onDone} />}
       {!first && (
         <div className="card">
           <div className="between"><span>Email</span><span className="muted">{me.email}</span></div>
@@ -93,5 +94,37 @@ export function Profile({ me, first, onDone }: { me: Me; first?: boolean; onDone
         </div>
       )}
     </form>
+  );
+}
+
+/** 6-digit PIN that opens the Club Admin or Court Manager portal on this account. */
+function StaffAccess({ me, onDone }: { me: Me; onDone: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [pin, setPin] = useState('');
+  const [err, setErr] = useState('');
+  if (me.role !== 'player') {
+    return (
+      <div className="card">
+        <div className="between"><span>Staff access</span><span className="badge blue">{me.role === 'club_admin' ? 'Club Admin' : 'Court Manager'}</span></div>
+        <a className="btn ghost" href="#/manage">Open the desk</a>
+      </div>
+    );
+  }
+  async function unlock() {
+    setErr('');
+    try { await api('/staff/unlock', { body: { pin } }); setPin(''); onDone(); go('#/manage'); }
+    catch (e) { setErr((e as Error).message); setPin(''); }
+  }
+  if (!open) return <button type="button" className="btn ghost" onClick={() => setOpen(true)}>Staff access</button>;
+  return (
+    <div className="card">
+      <h2>Staff access</h2>
+      <span className="muted">Club Admin and Court Manager each have their own PIN.</span>
+      <input className="input code" type="password" inputMode="numeric" autoComplete="off" maxLength={6} aria-label="Staff PIN"
+        value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))}
+        onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); if (pin.length === 6) unlock(); } }} />
+      {err && <p className="error" role="alert">{err}</p>}
+      <button type="button" className="btn" disabled={pin.length !== 6} onClick={unlock}>Unlock</button>
+    </div>
   );
 }

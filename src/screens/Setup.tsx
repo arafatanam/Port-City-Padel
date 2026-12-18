@@ -120,7 +120,7 @@ export function NotificationsCard({ onChange }: { onChange?: () => void }) {
       ) : (
         <>
           <span className="muted">You'll miss open spots and drop-out alerts.</span>
-          <button className="btn" onClick={async () => { const e = await enablePush(); setMsg(e ?? ''); setState(permission()); onChange?.(); }}>Turn on</button>
+          <button type="button" className="btn" onClick={async () => { const e = await enablePush(); setMsg(e ?? ''); setState(permission()); onChange?.(); }}>Turn on</button>
         </>
       )}
       {msg && <p className="error" role="alert">{msg}</p>}
