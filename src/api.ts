@@ -1,0 +1,31 @@
+export class ApiError extends Error {
+  constructor(message: string, public status: number) { super(message); }
+}
+
+export async function api<T = any>(path: string, opts: { method?: string; body?: unknown } = {}): Promise<T> {
+  const res = await fetch('/api' + path, {
+    method: opts.method ?? (opts.body === undefined ? 'GET' : 'POST'),
+    headers: opts.body === undefined ? undefined : { 'content-type': 'application/json' },
+    body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
+    credentials: 'same-origin',
+  });
+  const data: any = await res.json().catch(() => ({}));
+  if (!res.ok) throw new ApiError(data.error ?? 'Something went wrong.', res.status);
+  return data as T;
+}
+
+export type Me = { id: number; email: string; name: string; phone: string; level: number; role: string; credit: number };
+export type Player = {
+  id: number; user_id: number | null; name: string; level: number; is_host: number;
+  pay_method: 'bkash' | 'cash' | null; paid: number; share: number; due: number; phone?: string;
+  status: 'in' | 'left' | 'late';
+};
+export type Booking = {
+  id: number; host_id: number; play_date: string; start_min: number; duration_min: number; start_at: number;
+  status: 'held' | 'confirmed' | 'cancelled' | 'expired'; court_price: number; discount: number; deposit: number;
+  credit_used: number; deposit_trx: string | null; held_until: number | null;
+  kind: 'game' | 'block'; label: string | null; plays: number;
+  spots: { id: number; min_level: number; replaces_player_id: number | null }[];
+  players: Player[]; extras: { id: number; label: string; amount: number; payer_ids: number[] }[];
+  bkash_number?: string;
+};

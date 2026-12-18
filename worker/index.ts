@@ -1,0 +1,843 @@
+import { Hono, type Context } from 'hono';
+import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
+import {
+  LEVELS, MAX_PLAYERS, HOLD_MINUTES, SPOT_CLOSE_MINUTES, REMINDER_MINUTES, BOOK_AHEAD_DAYS,
+  startAt, validSlot, courtPrice, deposit, discountFor, shares, cancelGivesCredit, canDropFree, spotsOpen,
+  canReschedule, freeStarts, clock, hours, taka, todayPlayDate,
+} from '../src/shared/rules.ts';
+
+type Env = {
+  DB: D1Database;
+  EMAIL?: { send(msg: { to: string; from: string; subject: string; text: string }): Promise<unknown> };
+  CLUB_ADMINS?: string;
+  COURT_MANAGERS?: string;
+  MAIL_FROM: string;
+  APP_URL?: string;
+  DEV_LOG_CODES?: string;
+};
+type User = { id: number; email: string; name: string; phone: string; level: number; role: string; credit: number };
+type Row = Record<string, any>;
+type App = { Bindings: Env; Variables: { user: User } };
+type C = Context<App>;
+
+const app = new Hono<App>().basePath('/api');
+const SESSION_DAYS = 60;
+const MIN = 60_000;
+const now = () => Date.now();
+const q = (env: Env, sql: string, ...args: unknown[]) => env.DB.prepare(sql).bind(...args);
+const isDate = (d: unknown): d is string => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d);
+const levelOk = (n: unknown) => [1, 2, 3, 4].includes(n as number);
+
+async function sha256(s: string): Promise<string> {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s));
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+function fail(c: C, status: 400 | 401 | 403 | 404 | 409 | 429, error: string) {
+  return c.json({ error }, status);
+}
+
+// ---------- email ----------
+
+async function sendEmail(env: Env, to: string[], subject: string, text: string) {
+  const body = env.APP_URL ? `${text}\n\nOpen the app: ${env.APP_URL}` : text;
+  for (const addr of [...new Set(to.filter(Boolean))]) {
+    if (env.EMAIL && env.DEV_LOG_CODES !== '1') {
+      await env.EMAIL.send({ to: addr, from: env.MAIL_FROM, subject, text: body }).catch((e) => console.error('email failed', addr, e));
+    } else console.log(`[email to ${addr}] ${subject} — ${text}`);
+  }
+}
+const later = (c: C, p: Promise<unknown>) => c.executionCtx.waitUntil(p.catch((e) => console.error(e)));
+const when = (b: Row) => `${b.play_date} at ${clock(b.start_min)} (${hours(b.duration_min)})`;
+
+async function setting(env: Env, key: string): Promise<string> {
+  return (await q(env, 'SELECT value FROM settings WHERE key = ?', key).first<{ value: string }>())?.value ?? '';
+}
+
+// ---------- auth ----------
+
+const emailOk = (e: unknown): e is string => typeof e === 'string' && e.length <= 200 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
+
+app.post('/auth/request', async (c) => {
+  const { email: raw } = await c.req.json<{ email: string }>();
+  if (!emailOk(raw)) return fail(c, 400, 'Enter a valid email.');
+  const email = raw.trim().toLowerCase();
+  const prev = await q(c.env, 'SELECT sent_at FROM login_codes WHERE email = ?', email).first<{ sent_at: number }>();
+  if (prev && now() - prev.sent_at < MIN) return fail(c, 429, 'Wait a minute before asking for a new code.');
+  const code = String(crypto.getRandomValues(new Uint32Array(1))[0] % 1_000_000).padStart(6, '0');
+  await q(c.env, 'INSERT OR REPLACE INTO login_codes (email, code_hash, expires_at, attempts, sent_at) VALUES (?, ?, ?, 0, ?)',
+    email, await sha256(email + code), now() + 10 * MIN, now()).run();
+  if (c.env.DEV_LOG_CODES === '1') console.log(`[dev] login code for ${email}: ${code}`);
+  else later(c, sendEmail(c.env, [email], `${code} is your Port City Padel code`, `Your login code is ${code}. It works for 10 minutes.`));
+  return c.json({ ok: true });
+});
+
+app.post('/auth/verify', async (c) => {
+  const { email: raw, code } = await c.req.json<{ email: string; code: string }>();
+  if (!emailOk(raw) || !/^\d{6}$/.test(String(code))) return fail(c, 400, 'Enter the 6-digit code.');
+  const email = raw.trim().toLowerCase();
+  const row = await q(c.env, 'SELECT * FROM login_codes WHERE email = ?', email).first<Row>();
+  if (!row || row.expires_at < now() || row.attempts >= 5) return fail(c, 400, 'Code expired. Ask for a new one.');
+  if (row.code_hash !== (await sha256(email + code))) {
+    await q(c.env, 'UPDATE login_codes SET attempts = attempts + 1 WHERE email = ?', email).run();
+    return fail(c, 400, 'Wrong code.');
+  }
+  const list = (s = '') => s.split(',').map((x) => x.trim().toLowerCase()).filter(Boolean);
+  const role = list(c.env.CLUB_ADMINS).includes(email) ? 'club_admin'
+    : list(c.env.COURT_MANAGERS).includes(email) ? 'court_manager' : null;
+  const token = crypto.randomUUID() + crypto.randomUUID();
+  const user = await q(c.env,
+    `INSERT INTO users (email, role, created_at) VALUES (?, COALESCE(?, 'player'), ?)
+     ON CONFLICT(email) DO UPDATE SET role = COALESCE(?, role) RETURNING id`, email, role, now(), role).first<{ id: number }>();
+  await c.env.DB.batch([
+    q(c.env, 'DELETE FROM login_codes WHERE email = ?', email),
+    q(c.env, 'INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)', await sha256(token), user!.id, now() + SESSION_DAYS * 86400_000),
+  ]);
+  setCookie(c, 'sid', token, { httpOnly: true, secure: true, sameSite: 'Lax', path: '/', maxAge: SESSION_DAYS * 86400 });
+  return c.json({ ok: true });
+});
+
+// Everything below needs a session.
+app.use('*', async (c, next) => {
+  const token = getCookie(c, 'sid');
+  if (!token) return fail(c, 401, 'Log in first.');
+  const user = await q(c.env, 'SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ?',
+    await sha256(token), now()).first<User>();
+  if (!user) return fail(c, 401, 'Log in first.');
+  c.set('user', user);
+  await next();
+});
+
+const isStaff = (u: User) => u.role === 'club_admin' || u.role === 'court_manager';
+
+app.post('/auth/logout', async (c) => {
+  await q(c.env, 'DELETE FROM sessions WHERE token_hash = ?', await sha256(getCookie(c, 'sid')!)).run();
+  deleteCookie(c, 'sid', { path: '/' });
+  return c.json({ ok: true });
+});
+
+// ---------- profile ----------
+
+app.get('/me', (c) => c.json(c.get('user')));
+
+app.put('/me', async (c) => {
+  const { name, phone, level } = await c.req.json<{ name: string; phone: string; level: number }>();
+  const n = String(name ?? '').trim();
+  const p = String(phone ?? '').replace(/[\s-]/g, '');
+  if (n.length < 2 || n.length > 40) return fail(c, 400, 'Enter your name (2–40 letters).');
+  if (!/^(\+?880)?01[3-9]\d{8}$/.test(p)) return fail(c, 400, 'Enter a Bangladeshi mobile number, like 017XXXXXXXX.');
+  if (!levelOk(level)) return fail(c, 400, 'Pick your level.');
+  await q(c.env, 'UPDATE users SET name = ?, phone = ?, level = ? WHERE id = ?', n, p, level, c.get('user').id).run();
+  return c.json({ ok: true });
+});
+
+app.get('/players', async (c) => {
+  const term = (c.req.query('q') ?? '').trim().replace(/[%_]/g, '');
+  if (term.length < 2) return c.json([]);
+  const { results } = await q(c.env, `SELECT id, name, level FROM users WHERE name LIKE ? AND name != '' AND id != ? ORDER BY name LIMIT 10`,
+    `%${term}%`, c.get('user').id).all();
+  return c.json(results);
+});
+
+// ---------- settings, availability, waitlist ----------
+
+app.get('/settings', async (c) => {
+  const { results } = await c.env.DB.prepare('SELECT key, value FROM settings').all<{ key: string; value: string }>();
+  return c.json(Object.fromEntries(results.map((r) => [r.key, r.value])));
+});
+
+const ACTIVE = `(status = 'confirmed' OR (status = 'held' AND held_until > ?))`;
+const busyOn = async (env: Env, date: string) =>
+  (await q(env, `SELECT id, start_min, duration_min FROM bookings WHERE play_date = ? AND ${ACTIVE}`, date, now()).all<Row>()).results;
+
+app.get('/availability', async (c) => {
+  const date = c.req.query('date');
+  if (!isDate(date)) return fail(c, 400, 'Bad date.');
+  return c.json((await busyOn(c.env, date)).map(({ start_min, duration_min }) => ({ start_min, duration_min })));
+});
+
+/** Email people waiting for a time on this date that is now free. */
+async function notifyWaitlist(env: Env, date: string) {
+  const busy = (await busyOn(env, date)) as { start_min: number; duration_min: number }[];
+  const { results } = await q(env,
+    `SELECT w.*, u.email FROM waitlist w JOIN users u ON u.id = w.user_id WHERE w.play_date = ? AND w.notified = 0`, date).all<Row>();
+  const hits = results.filter((w) => freeStarts(date, w.duration_min, busy).includes(w.start_min));
+  for (const w of hits) {
+    await sendEmail(env, [w.email], `A padel slot opened: ${date} at ${clock(w.start_min)}`,
+      `The time you were waiting for (${date}, ${clock(w.start_min)}, ${hours(w.duration_min)}) is free now. First to book gets it.`);
+  }
+  if (hits.length) await env.DB.batch(hits.map((w) => q(env, 'UPDATE waitlist SET notified = 1 WHERE id = ?', w.id)));
+}
+
+app.post('/waitlist', async (c) => {
+  const { date, start_min, duration_min } = await c.req.json<Row>();
+  if (!isDate(date) || !validSlot(start_min, duration_min) || startAt(date, start_min) <= now()) return fail(c, 400, 'Pick a valid time.');
+  const busy = (await busyOn(c.env, date)) as { start_min: number; duration_min: number }[];
+  if (freeStarts(date, duration_min, busy).includes(start_min)) return fail(c, 400, 'That time is free. Book it now!');
+  await q(c.env, 'INSERT OR IGNORE INTO waitlist (user_id, play_date, start_min, duration_min, created_at) VALUES (?, ?, ?, ?, ?)',
+    c.get('user').id, date, start_min, duration_min, now()).run();
+  return c.json({ ok: true });
+});
+
+app.get('/waitlist', async (c) => {
+  const { results } = await q(c.env, 'SELECT * FROM waitlist WHERE user_id = ? AND play_date >= ? ORDER BY play_date, start_min',
+    c.get('user').id, todayPlayDate()).all();
+  return c.json(results);
+});
+
+app.delete('/waitlist/:id', async (c) => {
+  await q(c.env, 'DELETE FROM waitlist WHERE id = ? AND user_id = ?', Number(c.req.param('id')), c.get('user').id).run();
+  return c.json({ ok: true });
+});
+
+// ---------- promo codes ----------
+
+async function checkPromo(env: Env, raw: unknown, userId: number, playDate: string): Promise<Row | string> {
+  const code = String(raw ?? '').trim().toUpperCase();
+  const p = await q(env, 'SELECT * FROM promo_codes WHERE code = ?', code).first<Row>();
+  if (!p || !p.active) return 'This promo code is not valid.';
+  if (p.expires_on && playDate > p.expires_on) return `This code only works for games until ${p.expires_on}.`;
+  if (p.max_uses !== null && p.uses >= p.max_uses) return 'This code has been used up.';
+  const mine = await q(env, 'SELECT COUNT(*) AS n FROM promo_uses WHERE code = ? AND user_id = ?', code, userId).first<{ n: number }>();
+  if (mine!.n >= p.per_player) return 'You have already used this code.';
+  return p;
+}
+
+app.get('/promo/:code', async (c) => {
+  const p = await checkPromo(c.env, c.req.param('code'), c.get('user').id, c.req.query('date') ?? todayPlayDate());
+  if (typeof p === 'string') return fail(c, 400, p);
+  return c.json({ code: p.code, kind: p.kind, value: p.value });
+});
+
+async function releasePromo(env: Env, bookingId: number) {
+  const used = await q(env, 'DELETE FROM promo_uses WHERE booking_id = ? RETURNING code', bookingId).first<{ code: string }>();
+  if (used) await q(env, 'UPDATE promo_codes SET uses = uses - 1 WHERE code = ?', used.code).run();
+}
+
+// ---------- bookings ----------
+
+async function loadBooking(env: Env, id: number): Promise<Row | null> {
+  const b = await q(env, 'SELECT * FROM bookings WHERE id = ?', id).first<Row>();
+  if (!b) return null;
+  const players = (await q(env,
+    `SELECT p.*, COALESCE(u.name, p.guest_name) AS name, u.email, u.phone FROM booking_players p
+     LEFT JOIN users u ON u.id = p.user_id WHERE p.booking_id = ? ORDER BY p.is_host DESC, p.id`, id).all<Row>()).results;
+  const extras = (await q(env, 'SELECT * FROM extras WHERE booking_id = ? ORDER BY id', id).all<Row>())
+    .results.map((e) => ({ ...e, payer_ids: JSON.parse(e.payer_ids) as number[] })) as Row[];
+  const spots = (await q(env, `SELECT * FROM open_spots WHERE booking_id = ? AND status = 'open' ORDER BY id`, id).all<Row>()).results;
+  // Players who dropped out in time pay nothing; late drop-outs pay until replaced.
+  const paying = players.filter((p) => p.status !== 'left');
+  const s = shares(b.court_price - b.discount, paying.map((p) => p.id), extras as { amount: number; payer_ids: number[] }[]);
+  for (const p of players) {
+    p.share = s.get(p.id) ?? 0;
+    p.due = p.is_host ? Math.max(0, p.share - b.deposit) : p.share;
+  }
+  if (b.status === 'held' && b.held_until < now()) b.status = 'expired';
+  return { ...b, players, extras, spots, plays: players.filter((p) => p.status === 'in').length };
+}
+
+const memberEmails = (b: Row, exceptUser?: number) =>
+  b.players.filter((p: Row) => p.user_id && p.status === 'in' && p.user_id !== exceptUser).map((p: Row) => p.email as string);
+
+/** Email everyone at the right level about this booking's open spots. */
+async function announceSpots(env: Env, b: Row) {
+  if (b.status !== 'confirmed' || !b.spots.length || !spotsOpen(b.start_at)) return;
+  const minLevel = Math.min(...b.spots.map((s: Row) => s.min_level));
+  const inIds = b.players.filter((p: Row) => p.user_id && p.status !== 'left').map((p: Row) => p.user_id);
+  const { results } = await q(env, `SELECT id, email FROM users WHERE level >= ? AND name != ''`, minLevel).all<Row>();
+  const host = b.players[0];
+  await sendEmail(env, results.filter((u) => !inIds.includes(u.id)).map((u) => u.email),
+    `Spot open: padel ${b.play_date} at ${clock(b.start_min)}`,
+    `${host.name} needs ${b.spots.length === 1 ? 'one more player' : `${b.spots.length} more players`} (${LEVELS[minLevel - 1]} or higher) for ${when(b)} at O2 Padel. Your share is about ${taka(Math.round((b.court_price - b.discount) / MAX_PLAYERS))}. Open the app and tap Join. First come, first served.`);
+}
+
+const canSee = (u: User, b: Row) => isStaff(u) || b.players.some((p: Row) => p.user_id === u.id)
+  || (b.spots.length > 0 && b.status === 'confirmed');
+
+type PlayerIn = { user_id?: number; guest_name?: string; level?: number };
+
+app.post('/bookings', async (c) => {
+  const me = c.get('user');
+  if (!me.name) return fail(c, 400, 'Finish your profile first.');
+  const body = await c.req.json<{
+    date: string; start_min: number; duration_min: number; players: PlayerIn[]; trx?: string;
+    promo?: string; spots?: { count: number; min_level: number };
+  }>();
+  const { date, start_min, duration_min } = body;
+  if (!isDate(date) || !validSlot(start_min, duration_min)) return fail(c, 400, 'Pick a valid time.');
+  const start = startAt(date, start_min);
+  if (start <= now() || date > todayPlayDate(now() + BOOK_AHEAD_DAYS * 86400_000)) return fail(c, 400, `Pick a time in the next ${BOOK_AHEAD_DAYS} days.`);
+
+  const others = Array.isArray(body.players) ? body.players : [];
+  const spotCount = Number(body.spots?.count ?? 0);
+  const spotLevel = Number(body.spots?.min_level ?? 1);
+  if (!Number.isInteger(spotCount) || spotCount < 0 || !levelOk(spotLevel)) return fail(c, 400, 'Check the open spots.');
+  if (1 + others.length + spotCount > MAX_PLAYERS) return fail(c, 400, `Up to ${MAX_PLAYERS} players, open spots included.`);
+  if (spotCount && !spotsOpen(start)) return fail(c, 400, `Open spots need more than ${SPOT_CLOSE_MINUTES} minutes before the game.`);
+  const memberIds = others.flatMap((p) => (p.user_id ? [p.user_id] : []));
+  if (new Set(memberIds).size !== memberIds.length || memberIds.includes(me.id)) return fail(c, 400, 'A player is listed twice.');
+  const members = memberIds.length
+    ? (await c.env.DB.prepare(`SELECT id, email, level FROM users WHERE id IN (${memberIds.map(() => '?').join(',')})`)
+        .bind(...memberIds).all<Row>()).results
+    : [];
+  if (members.length !== memberIds.length) return fail(c, 400, 'A player was not found.');
+  for (const p of others) {
+    if (p.user_id) continue;
+    const name = String(p.guest_name ?? '').trim();
+    if (name.length < 2 || name.length > 40 || !levelOk(p.level)) return fail(c, 400, 'Each guest needs a name and level.');
+  }
+
+  const price = courtPrice(duration_min, Number(await setting(c.env, 'hourly_rate')));
+  let promo: Row | null = null;
+  if (body.promo) {
+    const p = await checkPromo(c.env, body.promo, me.id, date);
+    if (typeof p === 'string') return fail(c, 400, p);
+    promo = p;
+  }
+  const discount = discountFor(price, promo as { kind: 'percent' | 'fixed'; value: number } | null);
+  const dep = deposit(price - discount);
+  const creditUsed = Math.min(me.credit, dep);
+  const needTrx = creditUsed < dep;
+  const trx = String(body.trx ?? '').trim().toUpperCase();
+  if (needTrx && !/^[A-Z0-9]{8,12}$/.test(trx)) return fail(c, 400, 'Enter the bKash transaction ID for the deposit.');
+
+  if (promo) {
+    const took = await q(c.env, 'UPDATE promo_codes SET uses = uses + 1 WHERE code = ? AND active = 1 AND (max_uses IS NULL OR uses < max_uses) RETURNING code', promo.code).first();
+    if (!took) return fail(c, 409, 'This code has just been used up.');
+  }
+  const t = now();
+  const booking = await q(c.env,
+    `INSERT INTO bookings (host_id, play_date, start_min, duration_min, start_at, end_at, status, court_price, discount, promo_code, deposit, credit_used, deposit_trx, held_until, created_at)
+     SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+     WHERE NOT EXISTS (SELECT 1 FROM bookings WHERE play_date = ? AND ${ACTIVE} AND start_min < ? AND start_min + duration_min > ?)
+     RETURNING id`,
+    me.id, date, start_min, duration_min, start, start + duration_min * MIN, needTrx ? 'held' : 'confirmed', price, discount,
+    promo?.code ?? null, dep, creditUsed, needTrx ? trx : null, needTrx ? t + HOLD_MINUTES * MIN : null, t,
+    date, t, start_min + duration_min, start_min).first<{ id: number }>();
+  if (!booking) {
+    if (promo) await q(c.env, 'UPDATE promo_codes SET uses = uses - 1 WHERE code = ?', promo.code).run();
+    return fail(c, 409, 'Someone just took that time. Pick another.');
+  }
+
+  const add = c.env.DB.prepare('INSERT INTO booking_players (booking_id, user_id, guest_name, level, is_host) VALUES (?, ?, ?, ?, ?)');
+  await c.env.DB.batch([
+    add.bind(booking.id, me.id, null, me.level, 1),
+    ...others.map((p) => p.user_id
+      ? add.bind(booking.id, p.user_id, null, members.find((m) => m.id === p.user_id)!.level, 0)
+      : add.bind(booking.id, null, String(p.guest_name).trim(), p.level!, 0)),
+    ...Array.from({ length: spotCount }, () =>
+      q(c.env, 'INSERT INTO open_spots (booking_id, min_level, created_at) VALUES (?, ?, ?)', booking.id, spotLevel, t)),
+    ...(promo ? [q(c.env, 'INSERT INTO promo_uses (code, user_id, booking_id) VALUES (?, ?, ?)', promo.code, me.id, booking.id)] : []),
+    q(c.env, 'UPDATE users SET credit = credit - ? WHERE id = ?', creditUsed, me.id),
+    q(c.env, 'DELETE FROM waitlist WHERE user_id = ? AND play_date = ? AND start_min = ?', me.id, date, start_min),
+  ]);
+
+  const b = (await loadBooking(c.env, booking.id))!;
+  later(c, (async () => {
+    await sendEmail(c.env, members.map((m) => m.email), `${me.name} added you to a padel game`,
+      `${me.name} booked O2 Padel for ${when(b)} and added you. Open the app to pick bKash or cash for your share.`);
+    await announceSpots(c.env, b);
+  })());
+  return c.json({ id: booking.id });
+});
+
+app.get('/bookings/mine', async (c) => {
+  const { results } = await q(c.env,
+    `SELECT DISTINCT b.id, b.play_date, b.start_min, b.duration_min, b.status, b.held_until, b.start_at, b.host_id,
+       (SELECT COUNT(*) FROM open_spots s WHERE s.booking_id = b.id AND s.status = 'open') AS open_spots
+     FROM bookings b JOIN booking_players p ON p.booking_id = b.id
+     WHERE p.user_id = ? AND p.status IN ('in', 'late') AND b.end_at > ? AND b.status IN ('held', 'confirmed') ORDER BY b.start_at`,
+    c.get('user').id, now()).all();
+  return c.json(results);
+});
+
+app.get('/bookings/:id', async (c) => {
+  const b = await loadBooking(c.env, Number(c.req.param('id')));
+  if (!b || !canSee(c.get('user'), b)) return fail(c, 404, 'Booking not found.');
+  if (!isStaff(c.get('user'))) for (const p of b.players) { delete p.email; if (p.user_id !== c.get('user').id) delete p.phone; }
+  return c.json({ ...b, bkash_number: await setting(c.env, 'bkash_number') });
+});
+
+app.put('/bookings/:id/players/:pid/method', async (c) => {
+  const me = c.get('user');
+  const { method } = await c.req.json<{ method: string }>();
+  if (method !== 'bkash' && method !== 'cash') return fail(c, 400, 'Pick bKash or cash.');
+  const b = await loadBooking(c.env, Number(c.req.param('id')));
+  const p = b?.players.find((x: Row) => x.id === Number(c.req.param('pid')));
+  if (!b || !p) return fail(c, 404, 'Not found.');
+  if (!(p.user_id === me.id || (b.host_id === me.id && !p.user_id) || isStaff(me))) return fail(c, 403, 'Not your share.');
+  await q(c.env, 'UPDATE booking_players SET pay_method = ? WHERE id = ?', method, p.id).run();
+  return c.json({ ok: true });
+});
+
+async function hostBooking(c: C): Promise<Row | Response> {
+  const b = await loadBooking(c.env, Number(c.req.param('id')));
+  if (!b || b.host_id !== c.get('user').id) return fail(c, 404, 'Booking not found.');
+  if (b.status !== 'held' && b.status !== 'confirmed') return fail(c, 400, 'This booking is no longer active.');
+  if (b.start_at <= now()) return fail(c, 400, 'This game has already started.');
+  return b;
+}
+
+app.post('/bookings/:id/cancel', async (c) => {
+  const me = c.get('user');
+  const b = await hostBooking(c);
+  if (b instanceof Response) return b;
+  // Confirmed: the whole deposit comes back as credit if cancelled 1h+ before. Unconfirmed: only credit that was used.
+  const refund = b.status === 'confirmed' ? (cancelGivesCredit(b.start_at) ? b.deposit : 0) : b.credit_used;
+  const done = await q(c.env, `UPDATE bookings SET status = 'cancelled', cancelled_at = ? WHERE id = ? AND status IN ('held', 'confirmed')`, now(), b.id).run();
+  if (!done.meta.changes) return fail(c, 409, 'Already cancelled.');
+  await c.env.DB.batch([
+    q(c.env, 'UPDATE users SET credit = credit + ? WHERE id = ?', refund, me.id),
+    q(c.env, `UPDATE open_spots SET status = 'closed' WHERE booking_id = ? AND status = 'open'`, b.id),
+  ]);
+  later(c, (async () => {
+    await sendEmail(c.env, memberEmails(b, me.id), `${me.name} cancelled the game on ${b.play_date}`,
+      `${me.name} cancelled the O2 Padel booking for ${when(b)}. You don't owe anything for it.`);
+    await notifyWaitlist(c.env, b.play_date);
+  })());
+  return c.json({ ok: true, credit: refund });
+});
+
+// Host opens one more spot.
+app.post('/bookings/:id/spots', async (c) => {
+  const b = await hostBooking(c);
+  if (b instanceof Response) return b;
+  const { min_level } = await c.req.json<{ min_level: number }>();
+  if (!levelOk(min_level)) return fail(c, 400, 'Pick a level.');
+  if (!spotsOpen(b.start_at)) return fail(c, 400, `Too late: open spots close ${SPOT_CLOSE_MINUTES} minutes before the game.`);
+  if (b.plays + b.spots.length >= MAX_PLAYERS) return fail(c, 400, 'The game is already full.');
+  await q(c.env, 'INSERT INTO open_spots (booking_id, min_level, created_at) VALUES (?, ?, ?)', b.id, min_level, now()).run();
+  const fresh = (await loadBooking(c.env, b.id))!;
+  later(c, announceSpots(c.env, fresh));
+  return c.json({ ok: true });
+});
+
+app.delete('/bookings/:id/spots/:sid', async (c) => {
+  const b = await hostBooking(c);
+  if (b instanceof Response) return b;
+  await q(c.env, `UPDATE open_spots SET status = 'closed' WHERE id = ? AND booking_id = ? AND status = 'open'`, Number(c.req.param('sid')), b.id).run();
+  return c.json({ ok: true });
+});
+
+// Host moves the game when open spots closed with players missing.
+app.post('/bookings/:id/reschedule', async (c) => {
+  const b = await hostBooking(c);
+  if (b instanceof Response) return b;
+  if (b.status !== 'confirmed' || !canReschedule(b.start_at, b.plays)) return fail(c, 400, 'You can reschedule once open spots close with players still missing.');
+  const { date, start_min } = await c.req.json<{ date: string; start_min: number }>();
+  if (!isDate(date) || !validSlot(start_min, b.duration_min)) return fail(c, 400, 'Pick a valid time.');
+  const start = startAt(date, start_min);
+  if (start <= now() || date > todayPlayDate(now() + BOOK_AHEAD_DAYS * 86400_000)) return fail(c, 400, 'Pick a future time.');
+  const r = await q(c.env,
+    `UPDATE bookings SET play_date = ?, start_min = ?, start_at = ?, end_at = ?, reminder_sent = 0 WHERE id = ?
+     AND NOT EXISTS (SELECT 1 FROM bookings WHERE id != ? AND play_date = ? AND ${ACTIVE} AND start_min < ? AND start_min + duration_min > ?)`,
+    date, start_min, start, start + b.duration_min * MIN, b.id, b.id, date, now(), start_min + b.duration_min, start_min).run();
+  if (!r.meta.changes) return fail(c, 409, 'That time was just taken. Pick another.');
+  later(c, (async () => {
+    await sendEmail(c.env, memberEmails(b, b.host_id), `Your padel game moved to ${date} at ${clock(start_min)}`,
+      `${b.players[0].name} moved the game from ${when(b)} to ${date} at ${clock(start_min)}. Can't make it? Open the app and tap "Can't make it".`);
+    await notifyWaitlist(c.env, b.play_date);
+  })());
+  return c.json({ ok: true });
+});
+
+// A non-host member drops out.
+app.post('/bookings/:id/leave', async (c) => {
+  const me = c.get('user');
+  const b = await loadBooking(c.env, Number(c.req.param('id')));
+  const p = b?.players.find((x: Row) => x.user_id === me.id && x.status === 'in');
+  if (!b || !p) return fail(c, 404, 'You are not in this game.');
+  if (p.is_host) return fail(c, 400, 'You are the host: cancel the booking instead.');
+  if (b.status !== 'confirmed' && b.status !== 'held') return fail(c, 400, 'This booking is no longer active.');
+  if (b.start_at <= now()) return fail(c, 400, 'The game has already started.');
+  const free = canDropFree(b.start_at);
+  const r = await q(c.env, `UPDATE booking_players SET status = ? WHERE id = ? AND status = 'in'`, free ? 'left' : 'late', p.id).run();
+  if (!r.meta.changes) return fail(c, 409, 'Already done.');
+  const reopen = !free && spotsOpen(b.start_at);
+  if (!free) {
+    await c.env.DB.batch([
+      q(c.env, 'UPDATE users SET late_drops = late_drops + 1 WHERE id = ?', me.id),
+      // Late drop-out: open their spot at once so someone can take it (and their share) over.
+      ...(reopen ? [q(c.env, 'INSERT INTO open_spots (booking_id, min_level, replaces_player_id, created_at) VALUES (?, ?, ?, ?)', b.id, p.level, p.id, now())] : []),
+    ]);
+  }
+  const fresh = (await loadBooking(c.env, b.id))!;
+  later(c, (async () => {
+    await sendEmail(c.env, memberEmails(fresh, me.id), `${me.name} dropped out of ${b.play_date} ${clock(b.start_min)}`,
+      free
+        ? `${me.name} can't make it to ${when(b)}. The host can open a spot to find someone else, or cancel the booking.`
+        : `${me.name} dropped out late (less than 45 minutes before). ${reopen ? 'Their spot is open to everyone at their level right now. ' : ''}${me.name} still owes their share unless someone takes the spot. Host: you can wait for a replacement, play with fewer, reschedule once spots close, or cancel.`);
+    if (reopen) await announceSpots(c.env, fresh);
+  })());
+  return c.json({ ok: true, late: !free });
+});
+
+// ---------- open spots (players looking for a game) ----------
+
+app.get('/spots', async (c) => {
+  const me = c.get('user');
+  const { results } = await q(c.env,
+    `SELECT s.id, s.min_level, b.id AS booking_id, b.play_date, b.start_min, b.duration_min, b.court_price, b.discount,
+       u.name AS host_name,
+       (SELECT COUNT(*) FROM booking_players p WHERE p.booking_id = b.id AND p.status = 'in') AS players
+     FROM open_spots s JOIN bookings b ON b.id = s.booking_id JOIN users u ON u.id = b.host_id
+     WHERE s.status = 'open' AND b.status = 'confirmed' AND b.start_at > ? AND s.min_level <= ?
+       AND NOT EXISTS (SELECT 1 FROM booking_players p WHERE p.booking_id = b.id AND p.user_id = ? AND p.status != 'left')
+     ORDER BY b.start_at`, now() + SPOT_CLOSE_MINUTES * MIN, me.level, me.id).all();
+  // One row per game, the easiest spot first.
+  const seen = new Set<number>();
+  return c.json(results.filter((r: Row) => !seen.has(r.booking_id) && seen.add(r.booking_id)));
+});
+
+app.post('/spots/:sid/join', async (c) => {
+  const me = c.get('user');
+  if (!me.name) return fail(c, 400, 'Finish your profile first.');
+  const spot = await q(c.env, 'SELECT * FROM open_spots WHERE id = ?', Number(c.req.param('sid'))).first<Row>();
+  const b = spot && (await loadBooking(c.env, spot.booking_id));
+  if (!spot || !b || spot.status !== 'open' || b.status !== 'confirmed') return fail(c, 409, 'Sorry, this spot is taken.');
+  if (!spotsOpen(b.start_at)) return fail(c, 400, 'This spot has closed.');
+  if (me.level < spot.min_level) return fail(c, 403, `This spot is for ${LEVELS[spot.min_level - 1]} or higher.`);
+  if (b.players.some((p: Row) => p.user_id === me.id && p.status !== 'left')) return fail(c, 400, 'You are already in this game.');
+  const took = await q(c.env, `UPDATE open_spots SET status = 'filled' WHERE id = ? AND status = 'open' RETURNING id`, spot.id).first();
+  if (!took) return fail(c, 409, 'Sorry, someone just took this spot.');
+  await c.env.DB.batch([
+    q(c.env, 'INSERT INTO booking_players (booking_id, user_id, level, joined_via_spot) VALUES (?, ?, ?, ?)', b.id, me.id, me.level, spot.id),
+    // The late drop-out they replace no longer owes a share.
+    ...(spot.replaces_player_id ? [q(c.env, `UPDATE booking_players SET status = 'left' WHERE id = ?`, spot.replaces_player_id)] : []),
+  ]);
+  later(c, sendEmail(c.env, memberEmails(b), `${me.name} joined your game on ${b.play_date}`,
+    `${me.name} (${LEVELS[me.level - 1]}) took the open spot for ${when(b)}.`));
+  return c.json({ ok: true, booking_id: b.id });
+});
+
+// ---------- tournaments & rankings (players) ----------
+
+app.get('/tournaments', async (c) => {
+  const me = c.get('user');
+  const { results } = await q(c.env,
+    `SELECT t.*, (SELECT COUNT(*) FROM tournament_entries e WHERE e.tournament_id = t.id) AS entries,
+       (SELECT e.id FROM tournament_entries e WHERE e.tournament_id = t.id AND (e.user_id = ? OR e.partner_id = ?)) AS my_entry
+     FROM tournaments t WHERE t.status != 'cancelled' AND t.play_date >= ? ORDER BY t.status = 'finished', t.play_date`,
+    me.id, me.id, todayPlayDate(now() - 60 * 86400_000)).all();
+  return c.json(results);
+});
+
+app.get('/tournaments/:id', async (c) => {
+  const t = await q(c.env, 'SELECT * FROM tournaments WHERE id = ?', Number(c.req.param('id'))).first<Row>();
+  if (!t) return fail(c, 404, 'Not found.');
+  const { results } = await q(c.env,
+    `SELECT e.id, e.user_id, e.partner_id, e.paid, e.place, e.points, u.name, u.level, COALESCE(pu.name, e.partner_name) AS partner
+     FROM tournament_entries e JOIN users u ON u.id = e.user_id LEFT JOIN users pu ON pu.id = e.partner_id
+     WHERE e.tournament_id = ? ORDER BY e.place IS NULL, e.place, e.id`, t.id).all();
+  return c.json({ ...t, entries: results });
+});
+
+app.post('/tournaments/:id/enter', async (c) => {
+  const me = c.get('user');
+  if (!me.name) return fail(c, 400, 'Finish your profile first.');
+  const t = await q(c.env, 'SELECT * FROM tournaments WHERE id = ?', Number(c.req.param('id'))).first<Row>();
+  if (!t || t.status !== 'open') return fail(c, 400, 'Sign-up is closed.');
+  if (me.level < t.min_level || me.level > t.max_level) return fail(c, 403, 'This tournament is not for your level.');
+  const { partner_id, partner_name } = await c.req.json<{ partner_id?: number; partner_name?: string }>();
+  let pid: number | null = null, pname: string | null = null;
+  if (t.format === 'pairs') {
+    if (partner_id) {
+      const p = await q(c.env, 'SELECT id, level FROM users WHERE id = ?', partner_id).first<Row>();
+      if (!p || p.id === me.id) return fail(c, 400, 'Partner not found.');
+      if (p.level < t.min_level || p.level > t.max_level) return fail(c, 400, 'Your partner is not in the allowed levels.');
+      pid = p.id;
+    } else {
+      pname = String(partner_name ?? '').trim();
+      if (pname.length < 2 || pname.length > 40) return fail(c, 400, 'Add your partner.');
+    }
+  }
+  const taken = await q(c.env,
+    `SELECT 1 FROM tournament_entries WHERE tournament_id = ? AND (user_id IN (?, ?) OR partner_id IN (?, ?))`,
+    t.id, me.id, pid ?? -1, me.id, pid ?? -1).first();
+  if (taken) return fail(c, 400, 'You or your partner are already signed up.');
+  const r = await q(c.env,
+    `INSERT INTO tournament_entries (tournament_id, user_id, partner_id, partner_name, created_at)
+     SELECT ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM tournament_entries WHERE tournament_id = ?) < ? RETURNING id`,
+    t.id, me.id, pid, pname, now(), t.id, t.max_entries).first();
+  if (!r) return fail(c, 409, 'Sorry, the tournament is full.');
+  return c.json({ ok: true });
+});
+
+app.delete('/tournaments/:id/enter', async (c) => {
+  const t = await q(c.env, 'SELECT status FROM tournaments WHERE id = ?', Number(c.req.param('id'))).first<Row>();
+  if (!t || t.status !== 'open') return fail(c, 400, 'Sign-up is closed. Contact the Club Admin.');
+  await q(c.env, 'DELETE FROM tournament_entries WHERE tournament_id = ? AND user_id = ?', Number(c.req.param('id')), c.get('user').id).run();
+  return c.json({ ok: true });
+});
+
+app.get('/rankings', async (c) => {
+  const { results } = await c.env.DB.prepare(
+    `SELECT u.id, u.name, u.level, SUM(x.points) AS points, SUM(x.place = 1) AS wins, COUNT(*) AS played
+     FROM (SELECT user_id AS uid, points, place FROM tournament_entries
+           UNION ALL SELECT partner_id, points, place FROM tournament_entries WHERE partner_id IS NOT NULL) x
+     JOIN users u ON u.id = x.uid GROUP BY u.id HAVING SUM(x.points) > 0 ORDER BY u.level DESC, points DESC, u.name`).all();
+  return c.json(results);
+});
+
+// ---------- Court Manager (and Club Admin) ----------
+
+app.use('/manage/*', async (c, next) => {
+  if (!isStaff(c.get('user'))) return fail(c, 403, 'Staff only.');
+  await next();
+});
+
+app.get('/manage/day', async (c) => {
+  const date = c.req.query('date') ?? todayPlayDate();
+  const { results } = await q(c.env, `SELECT id FROM bookings WHERE play_date = ? AND status IN ('held', 'confirmed') ORDER BY start_min`, date).all<Row>();
+  const list = await Promise.all(results.map((r) => loadBooking(c.env, r.id)));
+  return c.json(list.filter((b) => b && b.status !== 'expired'));
+});
+
+app.get('/manage/pending', async (c) => {
+  const { results } = await q(c.env, `SELECT id FROM bookings WHERE status = 'held' AND held_until > ? ORDER BY held_until`, now()).all<Row>();
+  return c.json(await Promise.all(results.map((r) => loadBooking(c.env, r.id))));
+});
+
+app.post('/manage/bookings/:id/confirm', async (c) => {
+  const id = Number(c.req.param('id'));
+  const r = await q(c.env, `UPDATE bookings SET status = 'confirmed', held_until = NULL WHERE id = ? AND status = 'held' AND held_until > ?`, id, now()).run();
+  if (!r.meta.changes) return fail(c, 409, 'This hold already ran out.');
+  const b = (await loadBooking(c.env, id))!;
+  later(c, (async () => {
+    await sendEmail(c.env, [b.players[0].email], 'Your booking is confirmed', `Deposit received. O2 Padel on ${when(b)} is yours.`);
+    await announceSpots(c.env, b);
+  })());
+  return c.json({ ok: true });
+});
+
+async function releaseHold(env: Env, b: Row) {
+  if (b.credit_used) await q(env, 'UPDATE users SET credit = credit + ? WHERE id = ?', b.credit_used, b.host_id).run();
+  await releasePromo(env, b.id);
+  await q(env, `UPDATE open_spots SET status = 'closed' WHERE booking_id = ? AND status = 'open'`, b.id).run();
+  await notifyWaitlist(env, b.play_date);
+}
+
+app.post('/manage/bookings/:id/reject', async (c) => {
+  const b = await q(c.env, `UPDATE bookings SET status = 'expired' WHERE id = ? AND status = 'held' RETURNING *`, Number(c.req.param('id'))).first<Row>();
+  if (!b) return fail(c, 409, 'Not waiting for a deposit.');
+  const host = await q(c.env, 'SELECT email FROM users WHERE id = ?', b.host_id).first<{ email: string }>();
+  later(c, (async () => {
+    await sendEmail(c.env, [host!.email], 'We could not confirm your deposit',
+      `We couldn't find your bKash deposit for ${when(b)}, so the slot was released. Contact the club if you paid.`);
+    await releaseHold(c.env, b);
+  })());
+  return c.json({ ok: true });
+});
+
+app.post('/manage/bookings/:id/extras', async (c) => {
+  const id = Number(c.req.param('id'));
+  const { label, amount, payer_ids } = await c.req.json<{ label: string; amount: number; payer_ids: number[] }>();
+  const b = await loadBooking(c.env, id);
+  if (!b || b.kind !== 'game') return fail(c, 404, 'Booking not found.');
+  const l = String(label ?? '').trim();
+  if (!l || l.length > 40 || !Number.isInteger(amount) || amount < 0 || amount > 100_000) return fail(c, 400, 'Enter a label and amount.');
+  const ids = (Array.isArray(payer_ids) ? payer_ids : []).filter((x) => b.players.some((p: Row) => p.id === x));
+  await q(c.env, 'INSERT INTO extras (booking_id, label, amount, payer_ids) VALUES (?, ?, ?, ?)', id, l, amount, JSON.stringify(ids)).run();
+  return c.json({ ok: true });
+});
+
+app.delete('/manage/extras/:id', async (c) => {
+  await q(c.env, 'DELETE FROM extras WHERE id = ?', Number(c.req.param('id'))).run();
+  return c.json({ ok: true });
+});
+
+app.put('/manage/players/:pid/paid', async (c) => {
+  const { paid } = await c.req.json<{ paid: boolean }>();
+  await q(c.env, 'UPDATE booking_players SET paid = ? WHERE id = ?', paid ? 1 : 0, Number(c.req.param('pid'))).run();
+  return c.json({ ok: true });
+});
+
+app.put('/manage/settings', async (c) => {
+  const body = await c.req.json<Record<string, string>>();
+  const allowed = ['hourly_rate', 'racket_price', 'ball_price', 'bkash_number'];
+  const stmts = [];
+  for (const [k, v] of Object.entries(body)) {
+    if (!allowed.includes(k)) continue;
+    const val = String(v).trim();
+    if (k === 'bkash_number' ? !/^01[3-9]\d{8}$/.test(val) && val !== '' : !/^\d{1,6}$/.test(val)) return fail(c, 400, `Bad value for ${k}.`);
+    stmts.push(q(c.env, 'UPDATE settings SET value = ? WHERE key = ?', val, k));
+  }
+  if (stmts.length) await c.env.DB.batch(stmts);
+  return c.json({ ok: true });
+});
+
+/** Block the court (maintenance, events, tournaments). Returns the booking id or null if the time is taken. */
+async function addBlock(env: Env, by: number, date: string, startMin: number, durationMin: number, label: string) {
+  const start = startAt(date, startMin);
+  const r = await q(env,
+    `INSERT INTO bookings (host_id, play_date, start_min, duration_min, start_at, end_at, status, court_price, deposit, created_at, kind, label)
+     SELECT ?, ?, ?, ?, ?, ?, 'confirmed', 0, 0, ?, 'block', ?
+     WHERE NOT EXISTS (SELECT 1 FROM bookings WHERE play_date = ? AND ${ACTIVE} AND start_min < ? AND start_min + duration_min > ?)
+     RETURNING id`,
+    by, date, startMin, durationMin, start, start + durationMin * MIN, now(), label, date, now(), startMin + durationMin, startMin).first<{ id: number }>();
+  return r?.id ?? null;
+}
+
+app.post('/manage/blocks', async (c) => {
+  const { date, start_min, duration_min, label } = await c.req.json<Row>();
+  const l = String(label ?? '').trim();
+  if (!isDate(date) || !validSlot(start_min, duration_min) || !l || l.length > 60) return fail(c, 400, 'Pick a time and add a reason.');
+  const id = await addBlock(c.env, c.get('user').id, date, start_min, duration_min, l);
+  if (!id) return fail(c, 409, 'That time overlaps a booking.');
+  return c.json({ id });
+});
+
+app.delete('/manage/blocks/:id', async (c) => {
+  const b = await q(c.env, `UPDATE bookings SET status = 'cancelled', cancelled_at = ? WHERE id = ? AND kind = 'block' AND status = 'confirmed' RETURNING play_date`,
+    now(), Number(c.req.param('id'))).first<Row>();
+  if (!b) return fail(c, 404, 'Not found.');
+  later(c, notifyWaitlist(c.env, b.play_date));
+  return c.json({ ok: true });
+});
+
+// ---------- Club Admin ----------
+
+app.use('/admin/*', async (c, next) => {
+  if (c.get('user').role !== 'club_admin') return fail(c, 403, 'Club Admin only.');
+  await next();
+});
+
+app.get('/admin/players', async (c) => {
+  const term = (c.req.query('q') ?? '').trim().replace(/[%_]/g, '');
+  const { results } = await q(c.env,
+    `SELECT id, name, email, phone, level, role, credit, late_drops FROM users
+     WHERE name != '' AND (? = '' OR name LIKE ? OR email LIKE ? OR phone LIKE ?) ORDER BY name LIMIT 50`,
+    term, `%${term}%`, `%${term}%`, `%${term}%`).all();
+  return c.json(results);
+});
+
+app.put('/admin/players/:id', async (c) => {
+  const { level, role } = await c.req.json<{ level?: number; role?: string }>();
+  const id = Number(c.req.param('id'));
+  if (level !== undefined && !levelOk(level)) return fail(c, 400, 'Bad level.');
+  if (role !== undefined && !['player', 'club_admin', 'court_manager'].includes(role)) return fail(c, 400, 'Bad role.');
+  if (role !== undefined && id === c.get('user').id) return fail(c, 400, 'You cannot change your own role.');
+  await q(c.env, 'UPDATE users SET level = COALESCE(?, level), role = COALESCE(?, role) WHERE id = ?', level ?? null, role ?? null, id).run();
+  return c.json({ ok: true });
+});
+
+app.get('/admin/promos', async (c) => c.json((await c.env.DB.prepare('SELECT * FROM promo_codes ORDER BY active DESC, created_at DESC').all()).results));
+
+app.post('/admin/promos', async (c) => {
+  const b = await c.req.json<Row>();
+  const code = String(b.code ?? '').trim().toUpperCase();
+  const value = Number(b.value), maxUses = b.max_uses ? Number(b.max_uses) : null, perPlayer = Number(b.per_player ?? 1);
+  if (!/^[A-Z0-9]{3,20}$/.test(code)) return fail(c, 400, 'Code: 3–20 letters or numbers.');
+  if (!['percent', 'fixed'].includes(b.kind) || !Number.isInteger(value) || value <= 0 || (b.kind === 'percent' && value > 100)) return fail(c, 400, 'Check the discount.');
+  if (b.expires_on && !isDate(b.expires_on)) return fail(c, 400, 'Bad expiry date.');
+  if ((maxUses !== null && (!Number.isInteger(maxUses) || maxUses < 1)) || !Number.isInteger(perPlayer) || perPlayer < 1) return fail(c, 400, 'Check the limits.');
+  const r = await q(c.env, 'INSERT OR IGNORE INTO promo_codes (code, kind, value, expires_on, max_uses, per_player, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    code, b.kind, value, b.expires_on || null, maxUses, perPlayer, now()).run();
+  if (!r.meta.changes) return fail(c, 409, 'That code already exists.');
+  return c.json({ ok: true });
+});
+
+app.put('/admin/promos/:code', async (c) => {
+  const { active } = await c.req.json<{ active: boolean }>();
+  await q(c.env, 'UPDATE promo_codes SET active = ? WHERE code = ?', active ? 1 : 0, c.req.param('code')).run();
+  return c.json({ ok: true });
+});
+
+app.post('/admin/tournaments', async (c) => {
+  const b = await c.req.json<Row>();
+  const name = String(b.name ?? '').trim();
+  const nums = ['min_level', 'max_level', 'entry_fee', 'max_entries'].map((k) => Number(b[k]));
+  const [minL, maxL, fee, maxE] = nums;
+  if (name.length < 3 || name.length > 60) return fail(c, 400, 'Give it a name.');
+  if (!isDate(b.play_date) || !validSlot(b.start_min, b.duration_min) || startAt(b.play_date, b.start_min) <= now()) return fail(c, 400, 'Pick a future time.');
+  if (!['pairs', 'singles'].includes(b.format) || !levelOk(minL) || !levelOk(maxL) || minL > maxL) return fail(c, 400, 'Check the format and levels.');
+  if (!Number.isInteger(fee) || fee < 0 || !Number.isInteger(maxE) || maxE < 2 || maxE > 64) return fail(c, 400, 'Check the fee and number of entries.');
+  const block = await addBlock(c.env, c.get('user').id, b.play_date, b.start_min, b.duration_min, `Tournament: ${name}`);
+  if (!block) return fail(c, 409, 'The court is booked at that time.');
+  const r = await q(c.env,
+    `INSERT INTO tournaments (name, play_date, start_min, duration_min, format, min_level, max_level, entry_fee, max_entries, details, block_booking_id, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+    name, b.play_date, b.start_min, b.duration_min, b.format, minL, maxL, fee, maxE, String(b.details ?? '').slice(0, 2000), block, now()).first<{ id: number }>();
+  const tid = r!.id;
+  later(c, (async () => {
+    const { results } = await q(c.env, `SELECT email FROM users WHERE level BETWEEN ? AND ? AND name != ''`, minL, maxL).all<Row>();
+    await sendEmail(c.env, results.map((u) => u.email), `New tournament: ${name}`,
+      `${name} on ${b.play_date} at ${clock(b.start_min)}, for ${LEVELS[minL - 1]}${minL === maxL ? '' : ` to ${LEVELS[maxL - 1]}`} players${fee ? `, entry ${taka(fee)}` : ''}. Sign up in the app under Events.`);
+  })());
+  return c.json({ id: tid });
+});
+
+app.put('/admin/tournaments/:id', async (c) => {
+  const { status } = await c.req.json<{ status: string }>();
+  if (!['open', 'closed', 'finished', 'cancelled'].includes(status)) return fail(c, 400, 'Bad status.');
+  const t = await q(c.env, 'UPDATE tournaments SET status = ? WHERE id = ? RETURNING *', status, Number(c.req.param('id'))).first<Row>();
+  if (!t) return fail(c, 404, 'Not found.');
+  if (status === 'cancelled' && t.block_booking_id) {
+    await q(c.env, `UPDATE bookings SET status = 'cancelled', cancelled_at = ? WHERE id = ?`, now(), t.block_booking_id).run();
+    later(c, (async () => {
+      const { results } = await q(c.env,
+        `SELECT u.email FROM tournament_entries e JOIN users u ON u.id = e.user_id OR u.id = e.partner_id WHERE e.tournament_id = ?`, t.id).all<Row>();
+      await sendEmail(c.env, results.map((u) => u.email), `${t.name} is cancelled`, `${t.name} on ${t.play_date} is cancelled. The club will contact you about entry fees.`);
+      await notifyWaitlist(c.env, t.play_date);
+    })());
+  }
+  return c.json({ ok: true });
+});
+
+app.put('/admin/entries/:id', async (c) => {
+  const { paid, place, points } = await c.req.json<{ paid?: boolean; place?: number | null; points?: number }>();
+  if (place != null && (!Number.isInteger(place) || place < 1 || place > 64)) return fail(c, 400, 'Bad place.');
+  if (points !== undefined && (!Number.isInteger(points) || points < 0 || points > 10_000)) return fail(c, 400, 'Bad points.');
+  await q(c.env,
+    `UPDATE tournament_entries SET paid = COALESCE(?, paid), place = CASE WHEN ? THEN ? ELSE place END, points = COALESCE(?, points) WHERE id = ?`,
+    paid === undefined ? null : paid ? 1 : 0, place !== undefined ? 1 : 0, place ?? null, points ?? null, Number(c.req.param('id'))).run();
+  return c.json({ ok: true });
+});
+
+app.delete('/admin/entries/:id', async (c) => {
+  await q(c.env, 'DELETE FROM tournament_entries WHERE id = ?', Number(c.req.param('id'))).run();
+  return c.json({ ok: true });
+});
+
+app.onError((err, c) => {
+  console.error(err);
+  return c.json({ error: 'Something went wrong. Try again.' }, 500);
+});
+
+// ---------- every 5 minutes ----------
+
+async function tick(env: Env) {
+  const t = now();
+  // 1. Release unpaid holds.
+  const { results: expired } = await q(env, `UPDATE bookings SET status = 'expired' WHERE status = 'held' AND held_until <= ? RETURNING *`, t).all<Row>();
+  for (const b of expired) await releaseHold(env, b);
+
+  // 2. Close open spots 30 min before and tell the host what they can do.
+  const { results: closed } = await q(env,
+    `UPDATE open_spots SET status = 'closed' WHERE status = 'open'
+     AND booking_id IN (SELECT id FROM bookings WHERE start_at - ? <= ?) RETURNING booking_id`, SPOT_CLOSE_MINUTES * MIN, t).all<Row>();
+  for (const id of new Set(closed.map((r) => r.booking_id as number))) {
+    const b = await loadBooking(env, id);
+    if (!b || b.status !== 'confirmed' || b.start_at <= t) continue;
+    await sendEmail(env, [b.players[0].email], `Nobody took the open spot for ${clock(b.start_min)}`,
+      `Your game at ${when(b)} has ${b.plays} of ${MAX_PLAYERS} players. You can play with ${b.plays}, reschedule it to another time in the app, or cancel (less than 1 hour before, the deposit isn't refunded).`);
+  }
+
+  // 3. Reminders 2 hours before.
+  const { results: soon } = await q(env,
+    `UPDATE bookings SET reminder_sent = 1 WHERE status = 'confirmed' AND kind = 'game' AND reminder_sent = 0 AND start_at > ? AND start_at <= ? RETURNING id`,
+    t, t + REMINDER_MINUTES * MIN).all<Row>();
+  for (const r of soon) {
+    const b = (await loadBooking(env, r.id))!;
+    const bkash = await setting(env, 'bkash_number');
+    for (const p of b.players.filter((x: Row) => x.user_id && x.status === 'in')) {
+      await sendEmail(env, [p.email], `Padel today at ${clock(b.start_min)}`,
+        `Reminder: O2 Padel, Oxygen Sports Zone, ${when(b)}. Your share: ${taka(p.due)}${bkash ? ` (bKash ${bkash} or cash)` : ''}. Can't make it? Tap "Can't make it" in the app so others can take your spot.`);
+    }
+  }
+}
+
+export default {
+  fetch: app.fetch,
+  scheduled: (_e: ScheduledController, env: Env, ctx: ExecutionContext) => ctx.waitUntil(tick(env)),
+} satisfies ExportedHandler<Env>;
