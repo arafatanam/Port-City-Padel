@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
-import { api, type Me } from '../api.ts';
-import { go } from '../ui.tsx';
+import { useState } from 'react';
+import { api, useGet, type Me } from '../api.ts';
+import { Loading, go } from '../ui.tsx';
 import { NotificationsCard } from './Setup.tsx';
 import { LEVELS, MAX_PLAYERS, clock, hours, taka } from '../shared/rules.ts';
 
@@ -13,22 +13,17 @@ export const dayLabel = (d: string) =>
 
 
 export default function Home({ me }: { me: Me }) {
-  const [rows, setRows] = useState<Row[] | null>(null);
-  const [spots, setSpots] = useState<Spot[]>([]);
-  const [waits, setWaits] = useState<Wait[]>([]);
+  const [rows] = useGet<Row[]>('/bookings/mine');
+  const [spotList, loadSpots] = useGet<Spot[]>('/spots');
+  const [waitList, loadWaits] = useGet<Wait[]>('/waitlist');
+  const spots = spotList ?? [], waits = waitList ?? [];
   const [err, setErr] = useState('');
-  const load = useCallback(() => {
-    api<Row[]>('/bookings/mine').then(setRows).catch(() => setRows([]));
-    api<Spot[]>('/spots').then(setSpots).catch(() => {});
-    api<Wait[]>('/waitlist').then(setWaits).catch(() => {});
-  }, []);
-  useEffect(load, [load]);
   const live = rows?.filter((r) => r.status === 'confirmed' || (r.held_until ?? 0) > Date.now());
 
   async function join(s: Spot) {
     setErr('');
     try { const r = await api<{ booking_id: number }>(`/spots/${s.id}/join`, { body: {} }); go(`#/b/${r.booking_id}`); }
-    catch (e) { setErr((e as Error).message); load(); }
+    catch (e) { setErr((e as Error).message); loadSpots(); }
   }
 
   return (
@@ -44,7 +39,7 @@ export default function Home({ me }: { me: Me }) {
 
       <section className="stack">
         <h2>Your games</h2>
-        {rows === null ? <p className="muted">Loading…</p> : !live?.length ? (
+        {rows === null ? <Loading rows={1} /> : !live?.length ? (
           <div className="card empty">No games yet. Book a court, or join an open game below.</div>
         ) : live.map((r) => (
           <a key={r.id} href={`#/b/${r.id}`} className="card" style={{ textDecoration: 'none', color: 'inherit' }}>
@@ -89,7 +84,7 @@ export default function Home({ me }: { me: Me }) {
                 <b>{dayLabel(w.play_date)} · {clock(w.start_min)}</b><br />
                 <span className="muted small">{hours(w.duration_min)} · {w.notified ? 'It freed up! Book it fast.' : "We'll notify you if it frees up."}</span>
               </span>
-              <button className="btn ghost small" onClick={() => api(`/waitlist/${w.id}`, { method: 'DELETE' }).then(load)}>Remove</button>
+              <button className="btn ghost small" onClick={() => api(`/waitlist/${w.id}`, { method: 'DELETE' }).then(loadWaits)}>Remove</button>
             </div>
           ))}
         </section>

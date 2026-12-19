@@ -17,7 +17,11 @@ Mobile-first web app (installable PWA) for booking **O2 Padel** at **Oxygen Spor
 | **Club Admin** | players and levels, rankings (set after tournament matches), tournaments, promo codes, everything else |
 | **Court Manager** | court price, racket/ball prices, extras on bookings, mark payments received, day view, walk-ins, block slots |
 
-Staff access: Club Admin and Court Manager buttons on the opening screen → 6-digit PIN (one per role) → name and photo. No email. The same name brings back the same profile. The Club Admin can remove the role in Desk → Players. 5 wrong PINs lock that network out for an hour (40 an hour from everywhere).
+Staff access: Club Admin and Court Manager buttons on the opening screen → 6-digit PIN (one per role). No email. One profile per role: its name and photo are asked for once, then the PIN alone logs in on any phone. 5 wrong PINs lock that network out for an hour (40 an hour from everywhere).
+
+Each role has its own app, with no player screens:
+- **Club Admin:** Events (tournaments), Rankings, Players, Promos, Court (see the day, block it, clear a game).
+- **Court Manager:** Court (same, plus extras and payments), Deposits, Prices (court, racket, balls, bKash number, tutorial links), Promos. Gets a notification for every deposit to check.
 
 Levels: **Beginner → Intermediate → Advanced → Pro**. Player picks their own; Club Admin can change it.
 
@@ -69,7 +73,7 @@ Levels: **Beginner → Intermediate → Advanced → Pro**. Player picks their o
 
 ## Login
 - Email + **6-digit one-time code** (no password). Phone number and photo saved on the profile.
-- Switched off until the domain can send email (`PLAYER_LOGIN`).
+- Test mode until the domain can send email (`PLAYER_LOGIN`): any email with code `000000`, player accounts only. Those logins end when real login opens.
 - Nobody is logged out automatically: the login renews each time the app opens (browsers cap it at 400 days without opening).
 - Later, if SMS is approved: phone number + SMS code.
 
@@ -81,7 +85,7 @@ Levels: **Beginner → Intermediate → Advanced → Pro**. Player picks their o
 ## Notifications
 - Push notifications to the installed app. Asked once after the first login; a card on Home and Profile when they're off; "Send a test notification" in Profile.
 - Every game message goes by push. People without notifications on get it by email instead. Login codes are always email.
-- Updates: no offline cache, so the app always loads the latest version; an open app reloads when it comes back on screen or shows "New version ready".
+- Updates: no offline cache, so the app always loads the latest version; an open app shows a "New version ready" popup that can only be answered with Restart (held back during deposit payment).
 
 ## Hosting — all on Cloudflare
 - One Worker: API (Hono) + the React app as static assets.

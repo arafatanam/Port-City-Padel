@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
-import { api, type Me } from '../api.ts';
-import { LevelPick } from '../ui.tsx';
-import { DayPicker, SlotGrid } from './Book.tsx';
+import { api, useGet, type Me } from '../api.ts';
+import { Back, LevelPick, Loading, ask } from '../ui.tsx';
+import { DayPicker } from './Book.tsx';
+import { LengthCard, TimePick, type Slot } from './TimePick.tsx';
 import { dayLabel } from './Home.tsx';
 import { levelRange, placeLabel, type Entry, type Tournament } from './Events.tsx';
-import { LEVELS, clock, hours, taka, todayPlayDate, type Busy } from '../shared/rules.ts';
+import { LEVELS, clock, taka, todayPlayDate, type Busy } from '../shared/rules.ts';
 
-const ROLES: [string, string][] = [['player', 'Player'], ['court_manager', 'Court Manager'], ['club_admin', 'Club Admin']];
+const staffName: Record<string, string> = { court_manager: 'Court Manager', club_admin: 'Club Admin' };
 
 // ---------- players ----------
 
@@ -25,7 +26,7 @@ export function AdminPlayers({ me }: { me: Me }) {
     <>
       <input className="input" placeholder="Search name, email or phone" aria-label="Search players" value={q} onChange={(e) => setQ(e.target.value)} />
       {err && <p className="error" role="alert">{err}</p>}
-      {!list ? <p className="muted">Loading…</p> : !list.length ? <div className="card empty">No players found.</div> : list.map((p) => (
+      {!list ? <Loading /> : !list.length ? <div className="card empty">No players found.</div> : list.map((p) => (
         <section key={p.id} className="card">
           <button className="list-btn" style={{ padding: 0 }} onClick={() => setOpen(open === p.id ? null : p.id)} aria-expanded={open === p.id}>
             <span style={{ flex: 1 }}>
@@ -33,22 +34,18 @@ export function AdminPlayers({ me }: { me: Me }) {
               <span className="muted small">{[p.phone, p.email.endsWith('@staff.invalid') ? 'PIN login' : p.email].filter(Boolean).join(' · ')}</span>
             </span>
             <span className="stack" style={{ alignItems: 'flex-end', gap: 4 }}>
-              <span className="badge">{LEVELS[p.level - 1]}</span>
-              {p.role !== 'player' && <span className="badge blue">{ROLES.find(([k]) => k === p.role)?.[1]}</span>}
+              {p.role === 'player' && <span className="badge">{LEVELS[p.level - 1]}</span>}
+              {p.role !== 'player' && <span className="badge blue">{staffName[p.role]}</span>}
             </span>
           </button>
           {open === p.id && (
             <>
-              <span className="muted small">Credit {taka(p.credit)} · {p.late_drops} late drop-out{p.late_drops === 1 ? '' : 's'}</span>
-              <LevelPick value={p.level} onChange={(level) => save(p.id, { level })} label="Level" />
-              {p.id !== me.id && (
-                <div className="field">
-                  <span style={{ fontSize: 14, fontWeight: 700 }}>Role</span>
-                  <div className="chips">
-                    {ROLES.map(([k, label]) => <button key={k} className="chip" aria-pressed={p.role === k} onClick={() => save(p.id, { role: k })}>{label}</button>)}
-                  </div>
-                </div>
+              {p.role === 'player' && <span className="muted small">Credit {taka(p.credit)} · {p.late_drops} late drop-out{p.late_drops === 1 ? '' : 's'}</span>}
+              {p.role === 'player' && <LevelPick value={p.level} onChange={(level) => save(p.id, { level })} label="Level" />}
+              {p.role !== 'player' && p.id !== me.id && (
+                <button className="btn danger" onClick={async () => (await ask(`Log ${p.name} out of the ${staffName[p.role]} portal on every phone? Change the PIN too, or they can log back in.`, 'Log out everywhere')) && save(p.id, { role: 'player' })}>Remove staff access</button>
               )}
+              {p.id === me.id && <span className="muted small">This is you.</span>}
             </>
           )}
         </section>
@@ -62,16 +59,14 @@ export function AdminPlayers({ me }: { me: Me }) {
 type Promo = { code: string; kind: 'percent' | 'fixed'; value: number; expires_on: string | null; max_uses: number | null; per_player: number; uses: number; active: number };
 
 export function AdminPromos() {
-  const [list, setList] = useState<Promo[] | null>(null);
+  const [list, load] = useGet<Promo[]>('/manage/promos');
   const [f, setF] = useState({ code: '', kind: 'percent', value: '', expires_on: '', max_uses: '', per_player: '1' });
   const [err, setErr] = useState('');
-  const load = useCallback(() => { api<Promo[]>('/admin/promos').then(setList); }, []);
-  useEffect(load, [load]);
 
   async function create(e: React.FormEvent) {
     e.preventDefault(); setErr('');
     try {
-      await api('/admin/promos', { body: { ...f, value: Number(f.value), max_uses: f.max_uses ? Number(f.max_uses) : null, per_player: Number(f.per_player) } });
+      await api('/manage/promos', { body: { ...f, value: Number(f.value), max_uses: f.max_uses ? Number(f.max_uses) : null, per_player: Number(f.per_player) } });
       setF({ code: '', kind: 'percent', value: '', expires_on: '', max_uses: '', per_player: '1' }); load();
     } catch (x) { setErr((x as Error).message); }
   }
@@ -105,7 +100,7 @@ export function AdminPromos() {
           <span className="muted small">
             Used {p.uses}{p.max_uses ? `/${p.max_uses}` : ''} · {p.per_player}× per player{p.expires_on ? ` · until ${dayLabel(p.expires_on)}` : ''}
           </span>
-          <button className="btn ghost small" onClick={() => api(`/admin/promos/${p.code}`, { method: 'PUT', body: { active: !p.active } }).then(load)}>
+          <button className="btn ghost small" onClick={() => api(`/manage/promos/${p.code}`, { method: 'PUT', body: { active: !p.active } }).then(load)}>
             {p.active ? 'Turn off' : 'Turn on'}
           </button>
         </section>
@@ -117,16 +112,14 @@ export function AdminPromos() {
 // ---------- tournaments ----------
 
 export function AdminTournaments() {
-  const [list, setList] = useState<Tournament[] | null>(null);
+  const [list, load] = useGet<Tournament[]>('/tournaments');
   const [open, setOpen] = useState<number | 'new' | null>(null);
-  const load = useCallback(() => { api<Tournament[]>('/tournaments').then(setList); }, []);
-  useEffect(load, [load]);
   if (open === 'new') return <NewTournament onDone={() => { setOpen(null); load(); }} />;
   if (typeof open === 'number') return <ManageTournament id={open} onClose={() => { setOpen(null); load(); }} />;
   return (
     <>
       <button className="btn" onClick={() => setOpen('new')}>New tournament</button>
-      {list?.map((t) => (
+      {!list ? <Loading /> : !list.length ? <div className="card empty">No tournaments yet. Create one and every player at that level is notified.</div> : list.map((t) => (
         <button key={t.id} className="card list-btn" style={{ display: 'flex', flexDirection: 'column', alignItems: 'stretch', gap: 6 }} onClick={() => setOpen(t.id)}>
           <span className="between"><span className="head" style={{ fontSize: 24 }}>{t.name}</span><span className="badge">{t.status}</span></span>
           <span className="muted">{dayLabel(t.play_date)} · {clock(t.start_min)} · {t.entries}/{t.max_entries} entries</span>
@@ -139,23 +132,21 @@ export function AdminTournaments() {
 function NewTournament({ onDone }: { onDone: () => void }) {
   const [f, setF] = useState({ name: '', format: 'pairs', min_level: 1, max_level: 4, entry_fee: '0', max_entries: '8', details: '' });
   const [date, setDate] = useState(todayPlayDate());
-  const [dur, setDur] = useState(180);
-  const [start, setStart] = useState<number | null>(null);
-  const [busy, setBusy] = useState<Busy[] | null>(null);
+  const [slot, setSlot] = useState<Slot | null>(null);
+  const [busy] = useGet<Busy[]>(`/availability?date=${date}`);
   const [err, setErr] = useState('');
-  useEffect(() => { setStart(null); api<Busy[]>(`/availability?date=${date}`).then(setBusy); }, [date, dur]);
 
   async function save() {
     setErr('');
     try {
-      await api('/admin/tournaments', { body: { ...f, entry_fee: Number(f.entry_fee), max_entries: Number(f.max_entries), play_date: date, start_min: start, duration_min: dur } });
+      await api('/admin/tournaments', { body: { ...f, entry_fee: Number(f.entry_fee), max_entries: Number(f.max_entries), play_date: date, start_min: slot!.start, duration_min: slot!.dur } });
       onDone();
     } catch (e) { setErr((e as Error).message); }
   }
 
   return (
     <section className="stack" style={{ gap: 14 }}>
-      <button className="btn ghost small" style={{ alignSelf: 'flex-start' }} onClick={onDone}>← Back</button>
+      <Back onClick={onDone} />
       <div className="card">
         <h2>New tournament</h2>
         <div className="field"><label htmlFor="tn">Name</label><input id="tn" className="input" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></div>
@@ -175,30 +166,26 @@ function NewTournament({ onDone }: { onDone: () => void }) {
       <div className="card">
         <h2>When</h2>
         <span className="muted small">The court is blocked for players at this time.</span>
-        <DayPicker date={date} onPick={setDate} days={30} />
-        <div className="chips">
-          {[120, 180, 240, 300, 360, 480].map((d) => <button key={d} className="chip" aria-pressed={d === dur} onClick={() => setDur(d)}>{hours(d)}</button>)}
-        </div>
-        {busy && <SlotGrid date={date} dur={dur} busy={busy} value={start} onPick={setStart} />}
+        <DayPicker date={date} onPick={(d) => { setDate(d); setSlot(null); }} days={60} />
       </div>
+      {busy ? <TimePick date={date} busy={busy} value={slot} onPick={setSlot} /> : <Loading />}
+      {busy && slot && <LengthCard busy={busy} slot={slot} onPick={setSlot} />}
       {err && <p className="error" role="alert">{err}</p>}
-      <button className="btn" disabled={start === null || f.name.trim().length < 3} onClick={save}>Publish and notify players</button>
+      <button className="btn" disabled={!slot || f.name.trim().length < 3} onClick={save}>Publish and notify players</button>
     </section>
   );
 }
 
 function ManageTournament({ id, onClose }: { id: number; onClose: () => void }) {
-  const [t, setT] = useState<(Tournament & { entries: Entry[] }) | null>(null);
+  const [t, load] = useGet<Omit<Tournament, 'entries'> & { entries: Entry[] }>(`/tournaments/${id}`);
   const [err, setErr] = useState('');
-  const load = useCallback(() => { api(`/tournaments/${id}`).then(setT); }, [id]);
-  useEffect(load, [load]);
   const run = (p: Promise<unknown>) => { setErr(''); p.then(load).catch((e) => setErr(e.message)); };
   const status = (s: string) => run(api(`/admin/tournaments/${id}`, { method: 'PUT', body: { status: s } }));
-  if (!t) return <p className="muted">Loading…</p>;
+  if (!t) return <Loading />;
 
   return (
     <section className="stack" style={{ gap: 14 }}>
-      <button className="btn ghost small" style={{ alignSelf: 'flex-start' }} onClick={onClose}>← All tournaments</button>
+      <Back onClick={onClose} label="All tournaments" />
       <div className="hero">
         <span className="badge blue" style={{ alignSelf: 'flex-start' }}>{t.status}</span>
         <h1>{t.name}</h1>
@@ -210,7 +197,7 @@ function ManageTournament({ id, onClose }: { id: number; onClose: () => void }) 
         {t.status !== 'finished' && t.status !== 'cancelled' && <button className="chip" onClick={() => status('finished')}>Mark finished</button>}
         {t.status === 'finished' && <button className="chip" onClick={() => status('closed')}>Undo finished</button>}
         {t.status !== 'cancelled' && t.status !== 'finished' && (
-          <button className="chip" onClick={() => confirm('Cancel the tournament? Entrants are notified and the court is freed.') && status('cancelled')}>Cancel</button>
+          <button className="chip" onClick={async () => (await ask('Cancel the tournament? Entrants are notified and the court is freed.', 'Cancel tournament')) && status('cancelled')}>Cancel</button>
         )}
       </div>
       {err && <p className="error" role="alert">{err}</p>}
@@ -219,7 +206,7 @@ function ManageTournament({ id, onClose }: { id: number; onClose: () => void }) 
         <span className="muted small">After the tournament, set each place and ranking points. Rankings add up points from all tournaments.</span>
         {t.entries.length === 0 && <span className="muted">No entries yet.</span>}
         {t.entries.map((e) => <EntryRow key={e.id} e={e} fee={t.entry_fee} onSave={(body) => run(api(`/admin/entries/${e.id}`, { method: 'PUT', body }))}
-          onRemove={() => confirm(`Remove ${e.name} from the tournament?`) && run(api(`/admin/entries/${e.id}`, { method: 'DELETE' }))} />)}
+          onRemove={async () => (await ask(`Remove ${e.name} from the tournament?`, 'Remove')) && run(api(`/admin/entries/${e.id}`, { method: 'DELETE' }))} />)}
       </div>
     </section>
   );

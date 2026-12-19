@@ -79,7 +79,7 @@ export function InstallScreen() {
 }
 
 /** One-time step inside the installed app. */
-export function NotificationsStep({ onDone }: { onDone: () => void }) {
+export function NotificationsStep({ manager, onDone }: { manager?: boolean; onDone: () => void }) {
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
   async function turnOn() {
@@ -92,8 +92,14 @@ export function NotificationsStep({ onDone }: { onDone: () => void }) {
     <div className="stack" style={{ gap: 18, paddingTop: 8 }}>
       <h1>Turn on notifications</h1>
       <section className="card">
-        <span>We'll only message you about your games:</span>
-        <span className="muted">• A spot opens at your level<br />• Someone joins or drops out<br />• Your deposit is confirmed<br />• Reminder 2 hours before you play</span>
+        {manager ? (
+          <span>You get an alert the moment a booking needs its bKash deposit checked. You have 20 minutes before the slot is released.</span>
+        ) : (
+          <>
+            <span>We'll only message you about your games:</span>
+            <span className="muted">• A spot opens at your level<br />• Someone joins or drops out<br />• Your deposit is confirmed<br />• Reminder 2 hours before you play</span>
+          </>
+        )}
       </section>
       {err && <p className="error" role="alert">{err}</p>}
       <button className="btn" disabled={busy} onClick={turnOn}>Turn on notifications</button>
@@ -103,7 +109,7 @@ export function NotificationsStep({ onDone }: { onDone: () => void }) {
 }
 
 /** Card for Home/Profile when notifications are off. */
-export function NotificationsCard({ onChange }: { onChange?: () => void }) {
+export function NotificationsCard({ missing = 'open spots and drop-out alerts' }: { missing?: string }) {
   const [state, setState] = useState(permission());
   const [msg, setMsg] = useState('');
   if (!pushSupported() || state === 'granted') return null;
@@ -116,8 +122,8 @@ export function NotificationsCard({ onChange }: { onChange?: () => void }) {
         </span>
       ) : (
         <>
-          <span className="muted">You'll miss open spots and drop-out alerts.</span>
-          <button type="button" className="btn" onClick={async () => { const e = await enablePush(); setMsg(e ?? ''); setState(permission()); onChange?.(); }}>Turn on</button>
+          <span className="muted">You'll miss {missing}.</span>
+          <button type="button" className="btn" onClick={async () => { const e = await enablePush(); setMsg(e ?? ''); setState(permission()); }}>Turn on</button>
         </>
       )}
       {msg && <p className="error" role="alert">{msg}</p>}

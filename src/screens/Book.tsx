@@ -1,15 +1,15 @@
 import { useEffect, useMemo, useState } from 'react';
-import { api, type Me } from '../api.ts';
-import { Avatar, LevelPick, go } from '../ui.tsx';
+import { api, useGet, type Me } from '../api.ts';
+import { Lengths, TimePick, range, type Slot } from './TimePick.tsx';
+import { Avatar, Back, LevelPick, LevelRow, Loading } from '../ui.tsx';
 import { dayLabel } from './Home.tsx';
 import {
-  LEVELS, MAX_PLAYERS, HOLD_MINUTES, SPOT_CLOSE_MINUTES, addDays, todayPlayDate, freeStarts, clock, hours, courtPrice,
+  LEVELS, MAX_PLAYERS, MIN_DURATION, OPEN_MINUTES, HOLD_MINUTES, SPOT_CLOSE_MINUTES, addDays, todayPlayDate, freeStarts, clock, hours, courtPrice,
   deposit, discountFor, splitEven, startAt, taka, type Busy,
 } from '../shared/rules.ts';
 
 type Other = { user_id?: number; guest_name?: string; name: string; level: number; photo_at?: number };
 type Promo = { code: string; kind: 'percent' | 'fixed'; value: number };
-const DURATIONS = [60, 90, 120, 150, 180, 240];
 
 export function DayPicker({ date, onPick, days = 14 }: { date: string; onPick: (d: string) => void; days?: number }) {
   const today = todayPlayDate();
@@ -44,13 +44,13 @@ export function SlotGrid({ date, dur, busy, value, onPick, onFull }: {
   );
 }
 
-export default function Book({ me, onBooked }: { me: Me; onBooked: () => void }) {
-  const [date, setDate] = useState(todayPlayDate());
-  const [dur, setDur] = useState(90);
-  const [start, setStart] = useState<number | null>(null);
-  const [waitFor, setWaitFor] = useState<number | null>(null);
-  const [busy, setBusy] = useState<Busy[] | null>(null);
-  const [settings, setSettings] = useState<Record<string, string>>({});
+/** Three short steps: when, who, deposit. The step is in the address, so the phone's back gesture works. */
+export default function Book({ me, step, onBooked, onPaying }: { me: Me; step?: string; onBooked: () => void; onPaying: (p: boolean) => void }) {
+  const [date, setDate] = useState(() => (freeStarts(todayPlayDate(), MIN_DURATION, []).length ? todayPlayDate() : addDays(todayPlayDate(), 1)));
+  const [slot, setSlot] = useState<Slot | null>(null);
+  const [waitFor, setWaitFor] = useState<Slot | null>(null);
+  const [busy, loadBusy] = useGet<Busy[]>(`/availability?date=${date}`);
+  const [settings] = useGet<Record<string, string>>('/settings');
   const [others, setOthers] = useState<Other[]>([]);
   const [spots, setSpots] = useState(0);
   const [spotLevel, setSpotLevel] = useState(me.level);
@@ -61,23 +61,25 @@ export default function Book({ me, onBooked }: { me: Me; onBooked: () => void })
   const [note, setNote] = useState('');
   const [sending, setSending] = useState(false);
 
-  useEffect(() => { api('/settings').then(setSettings); }, []);
-  const loadBusy = () => api<Busy[]>(`/availability?date=${date}`).then(setBusy).catch(() => setBusy([]));
-  useEffect(() => { setBusy(null); setStart(null); setWaitFor(null); loadBusy(); }, [date]); // eslint-disable-line
+  // Someone else may take the time while this screen is open.
   useEffect(() => {
-    if (start !== null && busy && !freeStarts(date, dur, busy).includes(start)) setStart(null);
-    setWaitFor(null);
-  }, [dur, busy]); // eslint-disable-line
+    if (slot && busy && !freeStarts(date, slot.dur, busy).includes(slot.start)) { setSlot(null); setErr('That time was just taken. Pick another.'); }
+  }, [busy]); // eslint-disable-line
   useEffect(() => { setSpots((n) => Math.min(n, MAX_PLAYERS - 1 - others.length)); }, [others.length]);
+  const at = slot && (step === 'players' || step === 'pay') ? step : 'when';
+  useEffect(() => { onPaying(at === 'pay'); return () => onPaying(false); }, [at]); // eslint-disable-line
 
-  const price = courtPrice(dur, Number(settings.hourly_rate || 3000));
+  const rate = Number(settings?.hourly_rate || 3000);
+  const price = courtPrice(slot?.dur ?? 0, rate);
   const discount = discountFor(price, promo);
   const dep = deposit(price - discount);
   const credit = Math.min(me.credit, dep);
   const payNow = dep - credit;
   const players = others.length + 1 + spots;
   const each = [...splitEven(price - discount, Array.from({ length: players }, (_, i) => i)).values()];
-  const spotsAllowed = start === null || startAt(date, start) - Date.now() > SPOT_CLOSE_MINUTES * 60_000;
+  const spotsAllowed = !slot || startAt(date, slot.start) - Date.now() > SPOT_CLOSE_MINUTES * 60_000;
+
+  const pickDay = (d: string) => { setDate(d); setSlot(null); setWaitFor(null); setErr(''); setNote(''); };
 
   async function applyPromo() {
     setErr('');
@@ -87,22 +89,24 @@ export default function Book({ me, onBooked }: { me: Me; onBooked: () => void })
 
   async function joinWaitlist() {
     setErr(''); setNote('');
-    try { await api('/waitlist', { body: { date, start_min: waitFor, duration_min: dur } }); setNote(`You're on the waitlist for ${clock(waitFor!)}. We'll notify you if it frees up.`); setWaitFor(null); }
-    catch (x) { setErr((x as Error).message); }
+    try {
+      await api('/waitlist', { body: { date, start_min: waitFor!.start, duration_min: waitFor!.dur } });
+      setNote(`You're on the waitlist for ${range(waitFor!)}. We'll notify you if it frees up.`); setWaitFor(null);
+    } catch (x) { setErr((x as Error).message); }
   }
 
   async function submit() {
     setErr(''); setSending(true);
     try {
-      const r = await api<{ id: number }>('/bookings', {
+      const b = await api<{ id: number }>('/bookings', {
         body: {
-          date, start_min: start, duration_min: dur, trx, promo: promo?.code,
+          date, start_min: slot!.start, duration_min: slot!.dur, trx, promo: promo?.code,
           spots: { count: spotsAllowed ? spots : 0, min_level: spotLevel },
           players: others.map(({ user_id, guest_name, level }) => ({ user_id, guest_name, level })),
         },
       });
       onBooked();
-      go(`#/b/${r.id}`);
+      location.replace(`#/b/${b.id}`); // so back never returns to a payment that's already sent
     } catch (x) {
       setErr((x as Error).message);
       loadBusy();
@@ -110,115 +114,127 @@ export default function Book({ me, onBooked }: { me: Me; onBooked: () => void })
     setSending(false);
   }
 
+  const bar = slot && (
+    <div className="nextbar">
+      {at === 'when' && busy && <Lengths key={slot.start} busy={busy} value={slot} onPick={setSlot} rate={rate} />}
+      <div className="row">
+      <span style={{ flex: 1, minWidth: 0 }}>
+        <b style={{ display: 'block' }}>{range(slot)}</b>
+        <span className="muted small">{dayLabel(date)} · {hours(slot.dur)} · {taka(price)}</span>
+      </span>
+      <a className="btn" href={at === 'when' ? '#/book/players' : '#/book/pay'}>Next</a>
+      </div>
+    </div>
+  );
+
   return (
-    <>
-      <h1>Book O2 Padel</h1>
-
-      <section className="stack" aria-label="Day">
-        <h2>1 · Day</h2>
-        <DayPicker date={date} onPick={setDate} />
-      </section>
-
-      <section className="stack" aria-label="How long">
-        <h2>2 · How long</h2>
-        <div className="chips">
-          {DURATIONS.map((d) => (
-            <button key={d} className="chip" aria-pressed={d === dur} onClick={() => setDur(d)}>{hours(d)}<small>{taka(courtPrice(d, Number(settings.hourly_rate || 3000)))}</small></button>
-          ))}
-        </div>
-      </section>
-
-      <section className="stack" aria-label="Start time">
-        <h2>3 · Start time</h2>
-        {busy === null ? <p className="muted">Checking the court…</p> : (
-          <SlotGrid date={date} dur={dur} busy={busy} value={start} onPick={(s) => { setStart(s); setWaitFor(null); }} onFull={(s) => { setWaitFor(s); setStart(null); }} />
-        )}
-        {waitFor !== null && (
-          <div className="card">
-            <b>{clock(waitFor)} is taken.</b>
-            <span className="muted">Join the waitlist and we'll notify you if it frees up.</span>
-            <button className="btn ghost" onClick={joinWaitlist}>Join waitlist</button>
-          </div>
-        )}
-        {note && <p className="muted" role="status">{note}</p>}
-      </section>
-
-      <section className="stack" aria-label="Players">
-        <h2>4 · Players ({others.length + 1}/{MAX_PLAYERS})</h2>
-        <div className="card" style={{ gap: 4 }}>
-          <PlayerRow name={me.name} id={me.id} photo={me.photo_at} label={`${me.name} (you)`} level={me.level} tag="Host" />
-          {others.map((o, i) => (
-            <PlayerRow key={i} name={o.name} id={o.user_id} photo={o.photo_at} level={o.level} tag={o.user_id ? 'Member' : 'Guest'}
-              onRemove={() => setOthers(others.filter((_, j) => j !== i))} />
-          ))}
-          {others.length + spots < MAX_PLAYERS - 1 && <AddPlayer taken={others.flatMap((o) => (o.user_id ? [o.user_id] : []))} onAdd={(o) => setOthers([...others, o])} />}
-        </div>
-        <p className="muted small" style={{ margin: 0 }}>Members you add get a notification. Guests don't need an account.</p>
-      </section>
-
-      {others.length < MAX_PLAYERS - 1 && (
-        <section className="stack" aria-label="Find players">
-          <h2>5 · Need more players?</h2>
-          <div className="card">
-            <span className="muted">We notify everyone at the level you pick. First to tap Join gets the spot.</span>
-            <div className="chips">
-              {Array.from({ length: MAX_PLAYERS - others.length }, (_, n) => (
-                <button key={n} className="chip" aria-pressed={spots === n} onClick={() => setSpots(n)} disabled={n > 0 && !spotsAllowed}>
-                  {n === 0 ? 'No thanks' : `Find ${n}`}
-                </button>
-              ))}
-            </div>
-            {spots > 0 && <LevelPick value={spotLevel} onChange={setSpotLevel} label="Lowest level you want" />}
-            {spots > 0 && <span className="muted small">That means {LEVELS[spotLevel - 1]} or higher. Spots close {SPOT_CLOSE_MINUTES} minutes before the game.</span>}
-            {!spotsAllowed && <span className="muted small">Too close to start to look for players.</span>}
-          </div>
-        </section>
-      )}
-
-      {start !== null && (
-        <section className="card" aria-label="Payment">
-          <h2>{others.length < MAX_PLAYERS - 1 ? '6' : '5'} · Deposit</h2>
-          <div className="lines">
-            <div className="between"><span>{dayLabel(date)} · {clock(start)} – {clock(start + dur)}</span><span>{taka(price)}</span></div>
-            {discount > 0 && <div className="between"><span>Promo {promo!.code}</span><span>−{taka(discount)}</span></div>}
-            <div className="between"><span className="muted">{players > 1 ? `Split ${players} ways` : 'Players'}</span><span className="muted">{players > 1 ? `about ${taka(each.at(-1)!)} each` : 'just you'}</span></div>
-            <div className="between"><span>Deposit (25%, from you)</span><span>{taka(dep)}</span></div>
-            {credit > 0 && <div className="between"><span>Your credit</span><span>−{taka(credit)}</span></div>}
-            <div className="between total"><span>Pay now by bKash</span><span>{taka(payNow)}</span></div>
-          </div>
-
-          {!promo ? (
-            <div className="row">
-              <input className="input" placeholder="Promo code" aria-label="Promo code" autoCapitalize="characters" value={promoText}
-                onChange={(e) => setPromoText(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))} />
-              <button className="btn ghost small" disabled={promoText.length < 3} onClick={applyPromo}>Apply</button>
-            </div>
-          ) : (
-            <div className="between"><span className="badge lime">{promo.code}: {promo.kind === 'percent' ? `${promo.value}% off` : `${taka(promo.value)} off`}</span>
-              <button className="btn ghost small" onClick={() => { setPromo(null); setPromoText(''); }}>Remove</button></div>
-          )}
-
-          {payNow > 0 ? (
-            <>
-              <p className="muted" style={{ margin: 0 }}>
-                Send Money <b style={{ color: 'var(--ink)' }}>{taka(payNow)}</b> to bKash <b style={{ color: 'var(--ink)' }}>{settings.bkash_number || '(number coming soon)'}</b>, then paste the transaction ID. We hold the slot for {HOLD_MINUTES} minutes while the Court Manager checks it.
-              </p>
-              <div className="field">
-                <label htmlFor="trx">bKash transaction ID</label>
-                <input id="trx" className="input" autoCapitalize="characters" autoComplete="off" placeholder="e.g. 8N7A6B5C4D"
-                  value={trx} onChange={(e) => setTrx(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))} maxLength={12} />
-              </div>
-            </>
-          ) : <p className="muted" style={{ margin: 0 }}>Your credit covers the deposit. The booking is confirmed straight away.</p>}
-          <p className="muted small" style={{ margin: 0 }}>Cancel 1 hour or more before and the deposit comes back as credit. The rest is split on the day, by bKash or cash.</p>
+    <div key={at} className="step">
+      {at === 'when' && (
+        <>
+          <h1>Pick a time</h1>
+          <DayPicker date={date} onPick={pickDay} days={30} />
           {err && <p className="error" role="alert">{err}</p>}
-          <button className="btn" disabled={sending || (payNow > 0 && trx.length < 8)} onClick={submit}>
-            {payNow > 0 ? 'Book and send for checking' : 'Book now'}
-          </button>
-        </section>
+          {busy === null ? <Loading rows={3} /> : (
+            <TimePick date={date} busy={busy} value={slot}
+              onPick={(v) => { setSlot(v); setWaitFor(null); setErr(''); setNote(''); }}
+              onFull={(start) => { setSlot(null); setNote(''); setWaitFor({ start, dur: Math.min(90, OPEN_MINUTES - start) }); }} />
+          )}
+          {waitFor && (
+            <div className="card reveal">
+              <b>{clock(waitFor.start)} is taken</b>
+              <span className="muted">We'll notify you if it frees up. How long would you play?</span>
+              <div className="times">
+                {[60, 90, 120, 150, 180].filter((d) => waitFor.start + d <= OPEN_MINUTES).map((d) => (
+                  <button key={d} className="chip" aria-pressed={d === waitFor.dur} onClick={() => setWaitFor({ ...waitFor, dur: d })}>{hours(d)}</button>
+                ))}
+              </div>
+              <button className="btn ghost" onClick={joinWaitlist}>Join waitlist</button>
+            </div>
+          )}
+          {note && <p className="muted" role="status">{note}</p>}
+          {!slot && !waitFor && <p className="muted small" style={{ margin: 0 }}>Tap a start time. Crossed-out times are taken: tap one to join its waitlist.</p>}
+          {bar}
+        </>
       )}
-      {start === null && err && <p className="error" role="alert">{err}</p>}
-    </>
+
+      {at === 'players' && (
+        <>
+          <Back onClick={() => history.back()} />
+          <h1>Who's playing?</h1>
+          <div className="card" style={{ gap: 4 }}>
+            <PlayerRow name={me.name} id={me.id} photo={me.photo_at} label={`${me.name} (you)`} level={me.level} tag="Host" />
+            {others.map((o, i) => (
+              <PlayerRow key={i} name={o.name} id={o.user_id} photo={o.photo_at} level={o.level} tag={o.user_id ? 'Member' : 'Guest'}
+                onRemove={() => setOthers(others.filter((_, j) => j !== i))} />
+            ))}
+            {others.length + spots < MAX_PLAYERS - 1 && <AddPlayer taken={others.flatMap((o) => (o.user_id ? [o.user_id] : []))} onAdd={(o) => setOthers([...others, o])} />}
+          </div>
+          {others.length < MAX_PLAYERS - 1 && (
+            <section className="card" aria-label="Find players">
+              <h2>Short of players?</h2>
+              <span className="muted">We notify everyone at your level. First to tap Join gets the spot.</span>
+              <div className="times">
+                {Array.from({ length: MAX_PLAYERS - others.length }, (_, n) => (
+                  <button key={n} className="chip" aria-pressed={spots === n} onClick={() => setSpots(n)} disabled={n > 0 && !spotsAllowed}>
+                    {n === 0 ? 'No' : `Find ${n}`}
+                  </button>
+                ))}
+              </div>
+              {spots > 0 && <LevelRow value={spotLevel} onChange={setSpotLevel} label="Level you're looking for" suffix=" or higher" />}
+              {!spotsAllowed && <span className="muted small">Too close to the start to look for players.</span>}
+            </section>
+          )}
+          {bar}
+        </>
+      )}
+
+      {at === 'pay' && slot && (
+        <>
+          <Back onClick={() => history.back()} />
+          <h1>Pay the deposit</h1>
+          <section className="card" aria-label="Summary">
+            <div className="lines">
+              <div className="between"><span>{dayLabel(date)} · {range(slot)}</span><span>{taka(price)}</span></div>
+              {discount > 0 && <div className="between"><span>Promo {promo!.code}</span><span>−{taka(discount)}</span></div>}
+              <div className="between"><span className="muted">{players > 1 ? `Split ${players} ways` : 'Players'}</span><span className="muted">{players > 1 ? `about ${taka(each.at(-1)!)} each` : 'just you'}</span></div>
+              <div className="between"><span>Deposit (25%, from you)</span><span>{taka(dep)}</span></div>
+              {credit > 0 && <div className="between"><span>Your credit</span><span>−{taka(credit)}</span></div>}
+              <div className="between total"><span>Pay now by bKash</span><span>{taka(payNow)}</span></div>
+            </div>
+            {!promo ? (
+              <div className="row">
+                <input className="input" placeholder="Promo code" aria-label="Promo code" autoCapitalize="characters" value={promoText}
+                  onChange={(e) => setPromoText(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))} />
+                <button className="btn ghost small" disabled={promoText.length < 3} onClick={applyPromo}>Apply</button>
+              </div>
+            ) : (
+              <div className="between"><span className="badge lime">{promo.code}: {promo.kind === 'percent' ? `${promo.value}% off` : `${taka(promo.value)} off`}</span>
+                <button className="btn ghost small" onClick={() => { setPromo(null); setPromoText(''); }}>Remove</button></div>
+            )}
+          </section>
+          <section className="card" aria-label="Payment">
+            {payNow > 0 ? (
+              <>
+                <p style={{ margin: 0 }}>
+                  Send Money <b>{taka(payNow)}</b> to bKash <b>{settings?.bkash_number || '(number coming soon)'}</b>, then paste the transaction ID here.
+                </p>
+                <div className="field">
+                  <label htmlFor="trx">bKash transaction ID</label>
+                  <input id="trx" className="input" autoCapitalize="characters" autoComplete="off" placeholder="e.g. 8N7A6B5C4D"
+                    value={trx} onChange={(e) => setTrx(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))} maxLength={12} />
+                </div>
+                <span className="muted small">We hold the slot for {HOLD_MINUTES} minutes while the Court Manager checks it.</span>
+              </>
+            ) : <p className="muted" style={{ margin: 0 }}>Your credit covers the deposit. The booking is confirmed straight away.</p>}
+            {err && <p className="error" role="alert">{err}</p>}
+            <button className="btn" disabled={sending || (payNow > 0 && trx.length < 8)} onClick={submit}>
+              {sending ? 'Booking…' : payNow > 0 ? 'Book and send for checking' : 'Book now'}
+            </button>
+            <p className="muted small" style={{ margin: 0 }}>Cancel 1 hour or more before and the deposit comes back as credit. The rest is split on the day, by bKash or cash.</p>
+          </section>
+        </>
+      )}
+    </div>
   );
 }
 

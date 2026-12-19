@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
-import { api, type Me } from '../api.ts';
-import { Avatar } from '../ui.tsx';
+import { useState } from 'react';
+import { api, useGet, type Me } from '../api.ts';
+import { Avatar, Back, Loading, ask } from '../ui.tsx';
 import { dayLabel } from './Home.tsx';
 import { MemberSearch } from './Book.tsx';
 import { LEVELS, clock, hours, taka } from '../shared/rules.ts';
@@ -12,7 +12,7 @@ export type Tournament = {
 };
 export type Entry = { id: number; user_id: number; partner_id: number | null; paid: number; place: number | null; points: number; name: string; level: number; partner: string | null; photo_at: number };
 
-export const levelRange = (t: Tournament) =>
+export const levelRange = (t: Pick<Tournament, 'min_level' | 'max_level'>) =>
   t.min_level === t.max_level ? LEVELS[t.min_level - 1] : `${LEVELS[t.min_level - 1]} – ${LEVELS[t.max_level - 1]}`;
 export const placeLabel = (n: number) => (n === 1 ? 'Winner' : n === 2 ? 'Runner-up' : n === 3 ? '3rd' : `${n}th`);
 const statusText = { open: 'Sign-up open', closed: 'Sign-up closed', finished: 'Finished', cancelled: 'Cancelled' };
@@ -22,7 +22,7 @@ export default function Events({ me }: { me: Me }) {
   return (
     <>
       <h1>Events</h1>
-      <div className="seg" role="group" aria-label="Events section" style={{ alignSelf: 'flex-start' }}>
+      <div className="seg wide" role="group" aria-label="Events section">
         <button aria-pressed={tab === 'tournaments'} onClick={() => setTab('tournaments')}>Tournaments</button>
         <button aria-pressed={tab === 'rankings'} onClick={() => setTab('rankings')}>Rankings</button>
       </div>
@@ -32,15 +32,14 @@ export default function Events({ me }: { me: Me }) {
 }
 
 function Tournaments({ me }: { me: Me }) {
-  const [list, setList] = useState<Tournament[] | null>(null);
+  const [list, load] = useGet<Tournament[]>('/tournaments');
   const [open, setOpen] = useState<number | null>(null);
-  const load = useCallback(() => { api<Tournament[]>('/tournaments').then(setList); }, []);
-  useEffect(load, [load]);
-  if (!list) return <p className="muted">Loading…</p>;
+  if (!list) return <Loading />;
   if (!list.length) return <div className="card empty">No tournaments yet. You'll get a notification when the Club Admin announces one.</div>;
+  if (open !== null) return <TournamentDetail id={open} me={me} onClose={() => { setOpen(null); load(); }} />;
   return (
     <>
-      {list.map((t) => open === t.id ? <TournamentDetail key={t.id} id={t.id} me={me} onClose={() => { setOpen(null); load(); }} /> : (
+      {list.map((t) => (
         <button key={t.id} className="card list-btn" style={{ display: 'flex', flexDirection: 'column', alignItems: 'stretch', gap: 6 }} onClick={() => setOpen(t.id)}>
           <span className="between">
             <span className="head" style={{ fontSize: 24 }}>{t.name}</span>
@@ -55,13 +54,11 @@ function Tournaments({ me }: { me: Me }) {
 }
 
 function TournamentDetail({ id, me, onClose }: { id: number; me: Me; onClose: () => void }) {
-  const [t, setT] = useState<(Tournament & { entries: Entry[] }) | null>(null);
+  const [t, load] = useGet<Omit<Tournament, 'entries'> & { entries: Entry[] }>(`/tournaments/${id}`);
   const [partner, setPartner] = useState<{ id?: number; name: string } | null>(null);
   const [partnerName, setPartnerName] = useState('');
   const [err, setErr] = useState('');
-  const load = useCallback(() => { api(`/tournaments/${id}`).then(setT); }, [id]);
-  useEffect(load, [load]);
-  if (!t) return <p className="muted">Loading…</p>;
+  if (!t) return <Loading />;
 
   const mine = t.entries.find((e) => e.user_id === me.id || e.partner_id === me.id);
   const fits = me.level >= t.min_level && me.level <= t.max_level;
@@ -71,7 +68,7 @@ function TournamentDetail({ id, me, onClose }: { id: number; me: Me; onClose: ()
 
   return (
     <section className="stack" style={{ gap: 14 }}>
-      <button className="btn ghost small" style={{ alignSelf: 'flex-start' }} onClick={onClose}>← All tournaments</button>
+      <Back onClick={onClose} label="All tournaments" />
       <div className="hero">
         <span className="badge blue" style={{ alignSelf: 'flex-start' }}>{statusText[t.status]}</span>
         <h1>{t.name}</h1>
@@ -102,7 +99,7 @@ function TournamentDetail({ id, me, onClose }: { id: number; me: Me; onClose: ()
         </div>
       )}
       {mine && t.status === 'open' && mine.user_id === me.id && (
-        <button className="btn ghost" onClick={() => confirm('Withdraw from this tournament?') && run(api(`/tournaments/${id}/enter`, { method: 'DELETE' }))}>Withdraw</button>
+        <button className="btn ghost" onClick={async () => (await ask('Withdraw from this tournament?', 'Withdraw')) && run(api(`/tournaments/${id}/enter`, { method: 'DELETE' }))}>Withdraw</button>
       )}
       {err && <p className="error" role="alert">{err}</p>}
 
@@ -125,10 +122,9 @@ function TournamentDetail({ id, me, onClose }: { id: number; me: Me; onClose: ()
 
 type Rank = { id: number; name: string; level: number; points: number; wins: number; played: number };
 
-function Rankings({ me }: { me: Me }) {
-  const [list, setList] = useState<Rank[] | null>(null);
-  useEffect(() => { api<Rank[]>('/rankings').then(setList); }, []);
-  if (!list) return <p className="muted">Loading…</p>;
+export function Rankings({ me }: { me: Me }) {
+  const [list] = useGet<Rank[]>('/rankings');
+  if (!list) return <Loading />;
   if (!list.length) return <div className="card empty">Rankings start after the first tournament. Points come from tournament results.</div>;
   return (
     <>

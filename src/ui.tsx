@@ -4,7 +4,7 @@ import { LEVELS } from './shared/rules.ts';
 export function useHash(): string {
   const [hash, setHash] = useState(location.hash || '#/');
   useEffect(() => {
-    const on = () => { setHash(location.hash || '#/'); window.scrollTo(0, 0); };
+    const on = () => setHash(location.hash || '#/');
     addEventListener('hashchange', on);
     return () => removeEventListener('hashchange', on);
   }, []);
@@ -12,6 +12,34 @@ export function useHash(): string {
 }
 
 export const go = (h: string) => { location.hash = h; };
+
+/** Back button for a screen opened over a list. Starts that screen at the top. */
+export const Back = ({ onClick, label = 'Back' }: { onClick: () => void; label?: string }) => (
+  <button type="button" className="btn ghost small back" ref={(el) => { el?.closest('main')?.scrollTo(0, 0); }} onClick={onClick}>← {label}</button>
+);
+
+/** Placeholder cards while a screen loads for the first time. */
+export const Loading = ({ rows = 2 }: { rows?: number }) => (
+  <div className="stack" style={{ gap: 14 }} role="status" aria-label="Loading">
+    {Array.from({ length: rows }, (_, i) => <div key={i} className="skeleton" />)}
+  </div>
+);
+
+/** In-app "are you sure?" sheet. Resolves true only when they tap `yes`. */
+export function ask(text: string, yes: string): Promise<boolean> {
+  return new Promise((done) => {
+    const d = document.createElement('dialog');
+    d.className = 'sheet';
+    const p = Object.assign(document.createElement('p'), { textContent: text });
+    const ok = Object.assign(document.createElement('button'), { className: 'btn', textContent: yes, onclick: () => d.close('yes') });
+    const no = Object.assign(document.createElement('button'), { className: 'btn ghost', textContent: 'Go back', onclick: () => d.close() });
+    d.replaceChildren(p, ok, no);
+    d.onclick = (e) => { if (e.target === d) d.close(); };
+    d.onclose = () => { d.remove(); done(d.returnValue === 'yes'); };
+    document.body.appendChild(d);
+    d.showModal();
+  });
+}
 
 export function initials(name: string) {
   return name.split(/\s+/).filter((w) => /^\p{L}/u.test(w)).slice(0, 2).map((w) => w[0]!.toUpperCase()).join('') || '?';
@@ -86,6 +114,17 @@ export function LevelPick({ value, onChange, label = 'Level' }: { value: number;
   );
 }
 
+/** A level already chosen, with a way to change it. Nobody is asked for their level twice. */
+export function LevelRow({ value, onChange, label, suffix = '' }: { value: number; onChange: (n: number) => void; label: string; suffix?: string }) {
+  const [open, setOpen] = useState(false);
+  return open ? <LevelPick label={label} value={value} onChange={(n) => { onChange(n); setOpen(false); }} /> : (
+    <div className="between">
+      <span><span className="muted small">{label}</span><br /><b>{LEVELS[value - 1]}{suffix}</b></span>
+      <button type="button" className="btn ghost small" onClick={() => setOpen(true)} aria-label={`Change ${label.toLowerCase()}`}>Change</button>
+    </div>
+  );
+}
+
 const icon = (d: string) => () => (
   <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <path d={d} />
@@ -96,4 +135,8 @@ export const CalIcon = icon('M5 4h14a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2H5a2 2 0 0 1-
 export const UserIcon = icon('M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0');
 export const DeskIcon = icon('M4 6h16M4 12h16M4 18h10');
 export const CupIcon = icon('M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0zM17 5h3v2a3 3 0 0 1-3 3M7 5H4v2a3 3 0 0 0 3 3');
-export const BackIcon = icon('M15 18l-6-6 6-6');
+export const RankIcon = icon('M4 20v-7h5v7M9 20V5h6v15M15 20v-10h5v10');
+export const PeopleIcon = icon('M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2 20a7 7 0 0 1 14 0M16 4.3a3.5 3.5 0 0 1 0 6.4M18 13.8a7 7 0 0 1 4 6.2');
+export const TagIcon = icon('M3 4v7l9.5 9.5a1.5 1.5 0 0 0 2.1 0l5.9-5.9a1.5 1.5 0 0 0 0-2.1L11 3H4a1 1 0 0 0-1 1zM7.5 7.5h.01');
+export const CashIcon = icon('M3 6h18v12H3zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6.5 9.5h.01M17.5 14.5h.01');
+export const CheckIcon = icon('M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM8.5 12l2.5 2.5 4.5-5');

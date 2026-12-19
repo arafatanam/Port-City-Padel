@@ -53,6 +53,7 @@ export async function syncPush(): Promise<string | null> {
   let sub = await reg.pushManager.getSubscription();
   if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(key) });
   await api('/push/subscribe', { body: sub.toJSON() });
+  localStorage.setItem('pushEndpoint', sub.endpoint); // so logging out can stop alerts on this phone
   return null;
 }
 

@@ -1,0 +1,79 @@
+import { useEffect, useRef, useState } from 'react';
+import { MIN_DURATION, OPEN_MINUTES, STEP, clock, courtPrice, freeStarts, taka, type Busy } from '../shared/rules.ts';
+
+export type Slot = { start: number; dur: number };
+
+const PARTS: [string, number, number][] = [['Afternoon', 0, 300], ['Evening', 300, 540], ['Night', 540, OPEN_MINUTES]];
+const short = (m: number) => clock(m).replace(':00', '').replace(' ', '\u00a0');
+/** "7:00 – 8:30 PM" */
+export const range = ({ start, dur }: Slot) => {
+  const a = clock(start), b = clock(start + dur);
+  return `${a.slice(-2) === b.slice(-2) ? a.slice(0, -3) : a} – ${b}`;
+};
+
+/** Longest game that fits from this start before the next booking or closing time. */
+const room = (start: number, busy: Busy[]) =>
+  Math.min(OPEN_MINUTES, ...busy.filter((b) => b.start_min >= start).map((b) => b.start_min)) - start;
+
+/** Every half-hour length that fits after the chosen start. */
+export function Lengths({ busy, value, onPick, rate }: { busy: Busy[]; value: Slot; onPick: (s: Slot) => void; rate?: number }) {
+  const [longer, setLonger] = useState(value.dur > 240);
+  const max = room(value.start, busy);
+  const all = Array.from({ length: Math.max(0, (max - MIN_DURATION) / STEP + 1) }, (_, i) => MIN_DURATION + i * STEP);
+  const shown = longer ? all : all.filter((d) => d <= 240);
+  return (
+    <div className="stack" role="group" aria-label="How long">
+      <div className="times">
+        {shown.map((d) => (
+          <button type="button" key={d} className="chip" aria-pressed={d === value.dur} onClick={() => onPick({ start: value.start, dur: d })}>
+            {d / 60}h{rate ? <small>{taka(courtPrice(d, rate))}</small> : null}
+          </button>
+        ))}
+        {shown.length < all.length && <button type="button" className="chip" onClick={() => setLonger(true)}>Longer</button>}
+      </div>
+      {max < 240 && <span className="muted small">The court {value.start + max === OPEN_MINUTES ? 'closes' : 'is booked'} at {clock(value.start + max)}.</span>}
+    </div>
+  );
+}
+
+/** Start times for a day, in three parts. Picking one keeps the chosen length when it fits. */
+export function TimePick({ date, busy, value, onPick, onFull }: {
+  date: string; busy: Busy[]; value: Slot | null; onPick: (s: Slot) => void; onFull?: (start: number) => void;
+}) {
+  const all = freeStarts(date, MIN_DURATION, []);
+  const free = new Set(freeStarts(date, MIN_DURATION, busy));
+  if (!all.length) return <div className="card empty">This day is over. Pick another day.</div>;
+  return (
+    <>
+      {PARTS.map(([name, from, to]) => {
+        const starts = all.filter((s) => s >= from && s < to);
+        return starts.length > 0 && (
+          <div key={name} className="stack" role="group" aria-label={`${name} start times`}>
+            <span className="muted small">{name}</span>
+            <div className="times">
+              {starts.map((s) => free.has(s) ? (
+                <button type="button" key={s} className="chip" aria-pressed={s === value?.start}
+                  onClick={() => onPick({ start: s, dur: Math.min(value?.dur ?? 90, room(s, busy)) })}>{short(s)}</button>
+              ) : (
+                <button type="button" key={s} className="chip full" disabled={!onFull} onClick={() => onFull?.(s)}
+                  aria-label={`${clock(s)} is taken${onFull ? ', join the waitlist' : ''}`}><s>{short(s)}</s></button>
+              ))}
+            </div>
+          </div>
+        );
+      })}
+    </>
+  );
+}
+
+/** Lengths as a card, for staff forms. Slides into view when a start is picked. */
+export function LengthCard({ busy, slot, onPick }: { busy: Busy[]; slot: Slot; onPick: (s: Slot) => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => { ref.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }, [slot.start]);
+  return (
+    <div className="card reveal" ref={ref}>
+      <div className="between"><b>How long?</b><span className="muted">{range(slot)}</span></div>
+      <Lengths key={slot.start} busy={busy} value={slot} onPick={onPick} />
+    </div>
+  );
+}

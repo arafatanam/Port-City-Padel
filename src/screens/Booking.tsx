@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
-import { api, type Booking, type Me } from '../api.ts';
-import { Avatar, LevelPick, go } from '../ui.tsx';
+import { useEffect, useState } from 'react';
+import { api, useGet, type Booking, type Me } from '../api.ts';
+import { Avatar, LevelRow, Loading, ask, go } from '../ui.tsx';
 import { dayLabel } from './Home.tsx';
 import { DayPicker, SlotGrid } from './Book.tsx';
 import {
@@ -9,13 +9,8 @@ import {
 } from '../shared/rules.ts';
 
 export default function BookingView({ id, me, onChange }: { id: number; me: Me; onChange: () => void }) {
-  const [b, setB] = useState<Booking | null>(null);
-  const [err, setErr] = useState('');
-  const load = useCallback(() => { api<Booking>(`/bookings/${id}`).then(setB).catch((e) => setErr(e.message)); }, [id]);
-  useEffect(load, [load]);
-
-  if (err) return <div className="card empty">{err}</div>;
-  if (!b) return <p className="muted">Loading…</p>;
+  const [b, load, err] = useGet<Booking>(`/bookings/${id}`);
+  if (!b) return err ? <div className="card empty">{err}</div> : <Loading rows={3} />;
   return (
     <>
       <a href="#/" className="muted small" style={{ textDecoration: 'none' }}>← Home</a>
@@ -31,8 +26,8 @@ export function StatusBadge({ b }: { b: Booking }) {
   return <span className="badge">{b.status === 'cancelled' ? 'Cancelled' : 'Released'}</span>;
 }
 
-export function BookingBody({ b, me, staff, reload, settings }: {
-  b: Booking; me: Me | null; staff: boolean; reload: () => void; settings?: Record<string, string>;
+export function BookingBody({ b, me, staff, cashier, reload, settings }: {
+  b: Booking; me: Me | null; staff: boolean; cashier?: boolean; reload: () => void; settings?: Record<string, string>;
 }) {
   const [err, setErr] = useState('');
   const [spotLevel, setSpotLevel] = useState(me?.level ?? 1);
@@ -52,7 +47,7 @@ export function BookingBody({ b, me, staff, reload, settings }: {
         <h1>{clock(b.start_min)} – {clock(b.start_min + b.duration_min)}</h1>
         <span className="muted" style={{ color: '#b9c6da' }}>{b.label}</span>
         {staff && active && (
-          <button className="btn danger" onClick={() => confirm('Remove this block and free the court?') && run(api(`/manage/blocks/${b.id}`, { method: 'DELETE' }))}>Remove block</button>
+          <button className="btn danger" onClick={async () => (await ask('Remove this block and free the court?', 'Remove block')) && run(api(`/manage/blocks/${b.id}`, { method: 'DELETE' }))}>Remove block</button>
         )}
         {err && <p className="error" role="alert">{err}</p>}
       </section>
@@ -64,7 +59,7 @@ export function BookingBody({ b, me, staff, reload, settings }: {
     const msg = credit
       ? 'Cancel this booking? Your deposit comes back as credit. Everyone in the game is notified.'
       : 'Less than 1 hour to go: the deposit will NOT come back. Cancel anyway?';
-    if (!confirm(msg)) return;
+    if (!(await ask(msg, 'Cancel booking'))) return;
     try { await api(`/bookings/${b.id}/cancel`, { body: {} }); reload(); go('#/'); } catch (e) { setErr((e as Error).message); }
   }
 
@@ -72,7 +67,7 @@ export function BookingBody({ b, me, staff, reload, settings }: {
     const msg = canDropFree(b.start_at)
       ? "Drop out of this game? You won't owe anything, and the host is notified."
       : `Less than ${FREE_DROP_MINUTES} minutes to go. Your spot opens to others, but you still owe your share unless someone takes it. Drop out anyway?`;
-    if (!confirm(msg)) return;
+    if (!(await ask(msg, 'Drop out'))) return;
     try { await api(`/bookings/${b.id}/leave`, { body: {} }); reload(); go('#/'); } catch (e) { setErr((e as Error).message); }
   }
 
@@ -86,7 +81,7 @@ export function BookingBody({ b, me, staff, reload, settings }: {
         <h1>{dayLabel(b.play_date)} · {clock(b.start_min)}</h1>
         <span className="muted" style={{ color: '#b9c6da' }}>to {clock(b.start_min + b.duration_min)} · {hours(b.duration_min)} · O2 Padel</span>
         {b.status === 'held' && !staff && (
-          <span className="small" style={{ color: '#ffd98a' }}>The Court Manager is checking the bKash deposit. If it isn't confirmed by {new Date(b.held_until!).toLocaleTimeString('en-GB', { hour: 'numeric', minute: '2-digit' })}, the slot is released.</span>
+          <span className="small" style={{ color: '#ffd98a' }}>The Court Manager is checking the bKash deposit. If it isn't confirmed by {new Date(b.held_until!).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}, the slot is released.</span>
         )}
         {joinable && (
           <button className="btn" onClick={() => run(api(`/spots/${joinable.id}/join`, { body: {} }))}>Join this game</button>
@@ -110,17 +105,17 @@ export function BookingBody({ b, me, staff, reload, settings }: {
                   <span style={{ fontWeight: 800, display: 'block' }}>{taka(p.due)}</span>
                   {p.status === 'late' ? <span className="badge warn">Dropped late</span>
                     : p.status === 'left' ? <span className="muted small">dropped out</span>
-                    : p.is_host ? <span className="muted small">deposit paid</span>
+                    : p.is_host ? <span className="muted small">{b.status === 'held' ? 'deposit in check' : 'deposit paid'}</span>
                     : p.paid ? <span className="badge lime">Paid</span> : null}
                 </span>
               </div>
-              {active && (canPay || staff) && p.due > 0 && p.status !== 'left' && (
+              {active && (canPay || cashier) && p.due > 0 && p.status !== 'left' && (
                 <div className="between">
                   <div className="seg" role="group" aria-label={`How ${p.name} pays`}>
                     <button aria-pressed={p.pay_method === 'bkash'} onClick={() => setMethod(p.id, 'bkash')}>bKash</button>
                     <button aria-pressed={p.pay_method === 'cash'} onClick={() => setMethod(p.id, 'cash')}>Cash</button>
                   </div>
-                  {staff && <button className="btn ghost small" onClick={() => togglePaid(p.id, !p.paid)}>{p.paid ? 'Undo paid' : 'Mark paid'}</button>}
+                  {cashier && <button className="btn ghost small" onClick={() => togglePaid(p.id, !p.paid)}>{p.paid ? 'Undo paid' : 'Mark paid'}</button>}
                 </div>
               )}
             </div>
@@ -143,7 +138,7 @@ export function BookingBody({ b, me, staff, reload, settings }: {
         spotsOpen(b.start_at) ? (
           <section className="card" aria-label="Find a player">
             <h2>Find {b.plays + b.spots.length === MAX_PLAYERS - 1 ? 'a 4th' : 'another'} player</h2>
-            <LevelPick value={spotLevel} onChange={setSpotLevel} label="Lowest level you want" />
+            <LevelRow value={spotLevel} onChange={setSpotLevel} label="Level you're looking for" suffix=" or higher" />
             <button className="btn" onClick={() => run(api(`/bookings/${b.id}/spots`, { body: { min_level: spotLevel } }))}>
               Notify {LEVELS[spotLevel - 1]}+ players
             </button>
@@ -160,7 +155,7 @@ export function BookingBody({ b, me, staff, reload, settings }: {
           {b.extras.map((e) => (
             <div key={e.id} className="between">
               <span>{e.label} <span className="muted small">· {e.payer_ids.length ? b.players.filter((p) => e.payer_ids.includes(p.id)).map((p) => p.name.split(' ')[0]).join(', ') : 'everyone'}</span></span>
-              <span className="row">{taka(e.amount)}{staff && active && <button className="btn ghost small" onClick={() => run(api(`/manage/extras/${e.id}`, { method: 'DELETE' }))} aria-label={`Remove ${e.label}`}>✕</button>}</span>
+              <span className="row">{taka(e.amount)}{cashier && active && <button className="btn ghost small" onClick={() => run(api(`/manage/extras/${e.id}`, { method: 'DELETE' }))} aria-label={`Remove ${e.label}`}>✕</button>}</span>
             </div>
           ))}
           <div className="between"><span className="muted">Deposit paid by host{b.credit_used ? ` (${taka(b.credit_used)} from credit)` : ''}</span><span className="muted">{taka(b.deposit)}</span></div>
@@ -169,7 +164,7 @@ export function BookingBody({ b, me, staff, reload, settings }: {
         </div>
       </section>
 
-      {staff && active && settings && <AddExtra b={b} settings={settings} onAdded={reload} />}
+      {cashier && active && settings && <AddExtra b={b} settings={settings} onAdded={reload} />}
       {err && <p className="error" role="alert">{err}</p>}
       {mine && !amHost && active && future && (
         <>
@@ -178,7 +173,7 @@ export function BookingBody({ b, me, staff, reload, settings }: {
         </>
       )}
       {staff && b.status === 'confirmed' && future && (
-        <button className="btn danger" onClick={() => confirm(`Cancel this game for the club? The host gets ${taka(b.deposit)} back as credit and everyone is notified.`) && run(api(`/manage/bookings/${b.id}/cancel`, { body: {} }))}>Cancel game (club needs the court)</button>
+        <button className="btn danger" onClick={async () => (await ask(`Cancel this game for the club? The host gets ${taka(b.deposit)} back as credit and everyone is notified.`, 'Cancel game')) && run(api(`/manage/bookings/${b.id}/cancel`, { body: {} }))}>Cancel game (club needs the court)</button>
       )}
       {amHost && active && future && <button className="btn danger" onClick={cancel}>Cancel booking</button>}
     </>

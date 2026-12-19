@@ -1,4 +1,4 @@
-import { Hono, type Context } from 'hono';
+import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import {
   LEVELS, MAX_PLAYERS, HOLD_MINUTES, SPOT_CLOSE_MINUTES, REMINDER_MINUTES, BOOK_AHEAD_DAYS,
@@ -86,21 +86,23 @@ async function setting(env: Env, key: string): Promise<string> {
 
 const emailOk = (e: unknown): e is string => typeof e === 'string' && e.length <= 200 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
 
-async function startSession(c: C, userId: number) {
+async function startSession(c: C, userId: number, test = false) {
   const token = crypto.randomUUID() + crypto.randomUUID();
-  await q(c.env, 'INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)', await sha256(token), userId, now() + SESSION_DAYS * 86400_000).run();
+  await q(c.env, 'INSERT INTO sessions (token_hash, user_id, expires_at, test) VALUES (?, ?, ?, ?)', await sha256(token), userId, now() + SESSION_DAYS * 86400_000, test ? 1 : 0).run();
   keepCookie(c, token);
 }
 const keepCookie = (c: C, token: string) =>
   setCookie(c, 'sid', token, { httpOnly: true, secure: true, sameSite: 'Lax', path: '/', maxAge: SESSION_DAYS * 86400 });
 
+/** Off until the domain can send email. While off, any email logs in with TEST_CODE so the club can try the app. */
 const loginOpen = (env: Env) => env.PLAYER_LOGIN === 'on';
+const TEST_CODE = '000000';
 
 app.post('/auth/request', async (c) => {
-  if (!loginOpen(c.env)) return fail(c, 403, 'Player login opens soon.');
   const { email: raw } = await c.req.json<{ email: string }>();
   if (!emailOk(raw) || raw.trim().toLowerCase().endsWith(STAFF_EMAIL)) return fail(c, 400, 'Enter a valid email.');
   const email = raw.trim().toLowerCase();
+  if (!loginOpen(c.env)) return c.json({ ok: true, test: true });
   const prev = await q(c.env, 'SELECT sent_at FROM login_codes WHERE email = ?', email).first<{ sent_at: number }>();
   if (prev && now() - prev.sent_at < MIN) return fail(c, 429, 'Wait a minute before asking for a new code.');
   const code = String(crypto.getRandomValues(new Uint32Array(1))[0] % 1_000_000).padStart(6, '0');
@@ -111,22 +113,31 @@ app.post('/auth/request', async (c) => {
   return c.json({ ok: true });
 });
 
+const userFor = async (env: Env, email: string) => (await q(env,
+  `INSERT INTO users (email, created_at) VALUES (?, ?) ON CONFLICT(email) DO UPDATE SET email = email RETURNING id, role`,
+  email, now()).first<{ id: number; role: string }>())!;
+
 app.post('/auth/verify', async (c) => {
-  if (!loginOpen(c.env)) return fail(c, 403, 'Player login opens soon.');
   const { email: raw, code } = await c.req.json<{ email: string; code: string }>();
   if (!emailOk(raw) || !/^\d{6}$/.test(String(code))) return fail(c, 400, 'Enter the 6-digit code.');
   const email = raw.trim().toLowerCase();
+  if (email.endsWith(STAFF_EMAIL)) return fail(c, 400, 'Enter a valid email.');
+  if (!loginOpen(c.env)) {
+    if (code !== TEST_CODE) return fail(c, 400, 'Wrong code.');
+    const u = await userFor(c.env, email);
+    if (u.role !== 'player') return fail(c, 403, 'Use your PIN to log in.'); // the test code must never open a staff portal
+    await startSession(c, u.id, true);
+    return c.json({ ok: true });
+  }
   const row = await q(c.env, 'SELECT * FROM login_codes WHERE email = ?', email).first<Row>();
   if (!row || row.expires_at < now() || row.attempts >= 5) return fail(c, 400, 'Code expired. Ask for a new one.');
   if (row.code_hash !== (await sha256(email + code))) {
     await q(c.env, 'UPDATE login_codes SET attempts = attempts + 1 WHERE email = ?', email).run();
     return fail(c, 400, 'Wrong code.');
   }
-  const user = await q(c.env,
-    `INSERT INTO users (email, created_at) VALUES (?, ?) ON CONFLICT(email) DO UPDATE SET email = email RETURNING id`,
-    email, now()).first<{ id: number }>();
+  const user = await userFor(c.env, email);
   await q(c.env, 'DELETE FROM login_codes WHERE email = ?', email).run();
-  await startSession(c, user!.id);
+  await startSession(c, user.id);
   return c.json({ ok: true });
 });
 
@@ -143,8 +154,8 @@ async function countGuess(env: Env, who: string): Promise<number> {
      RETURNING tries`, who, t + 60 * MIN, t, t).first<{ tries: number }>())!.tries;
 }
 
-// Staff log in with their role's PIN. First call checks the PIN; the second adds a name and logs in.
-// The same name brings back the same profile, so a new phone doesn't make a second account.
+// Staff log in with their role's PIN. Each role has one profile: its name is asked for once, the very first time,
+// and after that the PIN alone logs in, on any phone.
 app.post('/staff/login', async (c) => {
   const { role, pin, name } = await c.req.json<{ role: string; pin: string; name?: string }>();
   if (role !== 'club_admin' && role !== 'court_manager') return fail(c, 400, 'Pick a portal.');
@@ -161,13 +172,14 @@ app.post('/staff/login', async (c) => {
     q(c.env, 'DELETE FROM pin_guesses WHERE who = ?', who),
     q(c.env, `UPDATE pin_guesses SET tries = tries - 1 WHERE who = 'all'`),
   ]);
-  if (name === undefined) return c.json({ ok: true });
-
-  const n = String(name).trim();
-  if (n.length < 2 || n.length > 40) return fail(c, 400, 'Enter your name (2–40 letters).');
-  const user = (await q(c.env, 'SELECT id FROM users WHERE role = ? AND email LIKE ? AND name = ? COLLATE NOCASE', role, `%${STAFF_EMAIL}`, n).first<{ id: number }>())
-    ?? (await q(c.env, 'INSERT INTO users (email, name, role, created_at) VALUES (?, ?, ?, ?) RETURNING id',
+  let user = await q(c.env, 'SELECT id FROM users WHERE role = ? AND email LIKE ? ORDER BY id DESC', role, `%${STAFF_EMAIL}`).first<{ id: number }>();
+  if (!user) {
+    if (name === undefined) return c.json({ needs_name: true });
+    const n = String(name).trim();
+    if (n.length < 2 || n.length > 40) return fail(c, 400, 'Enter your name (2–40 letters).');
+    user = (await q(c.env, 'INSERT INTO users (email, name, role, created_at) VALUES (?, ?, ?, ?) RETURNING id',
       crypto.randomUUID() + STAFF_EMAIL, n, role, now()).first<{ id: number }>())!;
+  }
   await startSession(c, user.id);
   return c.json({ ok: true });
 });
@@ -175,15 +187,15 @@ app.post('/staff/login', async (c) => {
 // Prices, bKash number and tutorial links are public (the install screen shows before login).
 app.get('/settings', async (c) => {
   const { results } = await c.env.DB.prepare('SELECT key, value FROM settings').all<{ key: string; value: string }>();
-  return c.json({ ...Object.fromEntries(results.map((r) => [r.key, r.value])), login_open: loginOpen(c.env) });
+  return c.json({ ...Object.fromEntries(results.map((r) => [r.key, r.value])) });
 });
 
 // Everything below needs a session.
 app.use('*', async (c, next) => {
   const token = getCookie(c, 'sid');
   if (!token) return fail(c, 401, 'Log in first.');
-  const user = await q(c.env, 'SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ?',
-    await sha256(token), now()).first<User>();
+  const user = await q(c.env, 'SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ? AND (s.test = 0 OR ?)',
+    await sha256(token), now(), loginOpen(c.env) ? 0 : 1).first<User>();
   if (!user) return fail(c, 401, 'Log in first.');
   c.set('user', user);
   await next();
@@ -192,7 +204,11 @@ app.use('*', async (c, next) => {
 const isStaff = (u: User) => u.role === 'club_admin' || u.role === 'court_manager';
 
 app.post('/auth/logout', async (c) => {
-  await q(c.env, 'DELETE FROM sessions WHERE token_hash = ?', await sha256(getCookie(c, 'sid')!)).run();
+  const { endpoint } = await c.req.json<{ endpoint?: string }>();
+  await c.env.DB.batch([
+    q(c.env, 'DELETE FROM sessions WHERE token_hash = ?', await sha256(getCookie(c, 'sid')!)),
+    q(c.env, 'DELETE FROM push_subscriptions WHERE endpoint = ? AND user_id = ?', endpoint ?? '', c.get('user').id), // no alerts after logging out
+  ]);
   deleteCookie(c, 'sid', { path: '/' });
   return c.json({ ok: true });
 });
@@ -270,7 +286,7 @@ app.post('/push/test', async (c) => {
 app.get('/players', async (c) => {
   const term = (c.req.query('q') ?? '').trim().replace(/[%_]/g, '');
   if (term.length < 2) return c.json([]);
-  const { results } = await q(c.env, `SELECT id, name, level, photo_at FROM users WHERE name LIKE ? AND name != '' AND id != ? ORDER BY name LIMIT 10`,
+  const { results } = await q(c.env, `SELECT id, name, level, photo_at FROM users WHERE role = 'player' AND name LIKE ? AND name != '' AND id != ? AND email NOT LIKE '%@staff.invalid' ORDER BY name LIMIT 10`,
     `%${term}%`, c.get('user').id).all();
   return c.json(results);
 });
@@ -376,7 +392,7 @@ async function announceSpots(env: Env, b: Row) {
   if (b.status !== 'confirmed' || !b.spots.length || !spotsOpen(b.start_at)) return;
   const minLevel = Math.min(...b.spots.map((s: Row) => s.min_level));
   const inIds = b.players.filter((p: Row) => p.user_id && p.status !== 'left').map((p: Row) => p.user_id);
-  const { results } = await q(env, `SELECT id, email FROM users WHERE level >= ? AND name != ''`, minLevel).all<Row>();
+  const { results } = await q(env, `SELECT id, email FROM users WHERE role = 'player' AND level >= ? AND name != ''`, minLevel).all<Row>();
   const host = b.players[0];
   await notify(env, results.filter((u) => !inIds.includes(u.id)).map((u) => u.email),
     `Spot open: padel ${b.play_date} at ${clock(b.start_min)}`,
@@ -466,6 +482,11 @@ app.post('/bookings', async (c) => {
 
   const b = (await loadBooking(c.env, booking.id))!;
   later(c, (async () => {
+    if (needTrx) {
+      const { results } = await q(c.env, `SELECT email FROM users WHERE role = 'court_manager'`).all<Row>();
+      await notify(c.env, results.map((u) => u.email), `Check a deposit: ${taka(dep - creditUsed)}`,
+        `${me.name} booked ${when(b)}. TrxID ${trx}. Confirm within ${HOLD_MINUTES} minutes or the slot is released.`, '/#/deposits');
+    }
     await notify(c.env, members.map((m) => m.email), `${me.name} added you to a padel game`,
       `${me.name} booked O2 Padel for ${when(b)} and added you. Pick bKash or cash for your share.`, `/#/b/${b.id}`);
     await announceSpots(c.env, b);
@@ -711,12 +732,18 @@ app.get('/rankings', async (c) => {
   return c.json(results);
 });
 
-// ---------- Court Manager (and Club Admin) ----------
+// ---------- both staff roles: day view, blocking the court, clearing a game, promo codes ----------
 
 app.use('/manage/*', async (c, next) => {
   if (!isStaff(c.get('user'))) return fail(c, 403, 'Staff only.');
   await next();
 });
+
+// Money is the Court Manager's: deposits, prices, extras, who has paid.
+const managerOnly: MiddlewareHandler<App> = async (c, next) => {
+  if (c.get('user').role !== 'court_manager') return fail(c, 403, 'Court Manager only.');
+  await next();
+};
 
 app.get('/manage/day', async (c) => {
   const date = c.req.query('date') ?? todayPlayDate();
@@ -725,12 +752,12 @@ app.get('/manage/day', async (c) => {
   return c.json(list.filter((b) => b && b.status !== 'expired'));
 });
 
-app.get('/manage/pending', async (c) => {
+app.get('/manage/pending', managerOnly, async (c) => {
   const { results } = await q(c.env, `SELECT id FROM bookings WHERE status = 'held' AND held_until > ? ORDER BY held_until`, now()).all<Row>();
   return c.json(await Promise.all(results.map((r) => loadBooking(c.env, r.id))));
 });
 
-app.post('/manage/bookings/:id/confirm', async (c) => {
+app.post('/manage/bookings/:id/confirm', managerOnly, async (c) => {
   const id = Number(c.req.param('id'));
   const r = await q(c.env, `UPDATE bookings SET status = 'confirmed', held_until = NULL WHERE id = ? AND status = 'held' AND held_until > ?`, id, now()).run();
   if (!r.meta.changes) return fail(c, 409, 'This hold already ran out.');
@@ -749,7 +776,7 @@ async function releaseHold(env: Env, b: Row) {
   await notifyWaitlist(env, b.play_date);
 }
 
-app.post('/manage/bookings/:id/reject', async (c) => {
+app.post('/manage/bookings/:id/reject', managerOnly, async (c) => {
   const b = await q(c.env, `UPDATE bookings SET status = 'expired' WHERE id = ? AND status = 'held' RETURNING *`, Number(c.req.param('id'))).first<Row>();
   if (!b) return fail(c, 409, 'Not waiting for a deposit.');
   const host = await q(c.env, 'SELECT email FROM users WHERE id = ?', b.host_id).first<{ email: string }>();
@@ -779,7 +806,7 @@ app.post('/manage/bookings/:id/cancel', async (c) => {
   return c.json({ ok: true, credit: b.deposit });
 });
 
-app.post('/manage/bookings/:id/extras', async (c) => {
+app.post('/manage/bookings/:id/extras', managerOnly, async (c) => {
   const id = Number(c.req.param('id'));
   const { label, amount, payer_ids } = await c.req.json<{ label: string; amount: number; payer_ids: number[] }>();
   const b = await loadBooking(c.env, id);
@@ -791,18 +818,18 @@ app.post('/manage/bookings/:id/extras', async (c) => {
   return c.json({ ok: true });
 });
 
-app.delete('/manage/extras/:id', async (c) => {
+app.delete('/manage/extras/:id', managerOnly, async (c) => {
   await q(c.env, 'DELETE FROM extras WHERE id = ?', Number(c.req.param('id'))).run();
   return c.json({ ok: true });
 });
 
-app.put('/manage/players/:pid/paid', async (c) => {
+app.put('/manage/players/:pid/paid', managerOnly, async (c) => {
   const { paid } = await c.req.json<{ paid: boolean }>();
   await q(c.env, 'UPDATE booking_players SET paid = ? WHERE id = ?', paid ? 1 : 0, Number(c.req.param('pid'))).run();
   return c.json({ ok: true });
 });
 
-app.put('/manage/settings', async (c) => {
+app.put('/manage/settings', managerOnly, async (c) => {
   const body = await c.req.json<Record<string, string>>();
   const allowed = ['hourly_rate', 'racket_price', 'ball_price', 'bkash_number', 'tutorial_ios', 'tutorial_android'];
   const stmts = [];
@@ -859,7 +886,7 @@ app.get('/admin/players', async (c) => {
   const term = (c.req.query('q') ?? '').trim().replace(/[%_]/g, '');
   const { results } = await q(c.env,
     `SELECT id, name, email, phone, level, role, credit, late_drops FROM users
-     WHERE name != '' AND (? = '' OR name LIKE ? OR email LIKE ? OR phone LIKE ?) ORDER BY name LIMIT 50`,
+     WHERE name != '' AND NOT (role = 'player' AND email LIKE '%@staff.invalid') AND (? = '' OR name LIKE ? OR email LIKE ? OR phone LIKE ?) ORDER BY name LIMIT 50`,
     term, `%${term}%`, `%${term}%`, `%${term}%`).all();
   return c.json(results);
 });
@@ -871,12 +898,13 @@ app.put('/admin/players/:id', async (c) => {
   if (role !== undefined && !['player', 'club_admin', 'court_manager'].includes(role)) return fail(c, 400, 'Bad role.');
   if (role !== undefined && id === c.get('user').id) return fail(c, 400, 'You cannot change your own role.');
   await q(c.env, 'UPDATE users SET level = COALESCE(?, level), role = COALESCE(?, role) WHERE id = ?', level ?? null, role ?? null, id).run();
+  if (role !== undefined) await q(c.env, 'DELETE FROM sessions WHERE user_id = ?', id).run(); // logged out everywhere
   return c.json({ ok: true });
 });
 
-app.get('/admin/promos', async (c) => c.json((await c.env.DB.prepare('SELECT * FROM promo_codes ORDER BY active DESC, created_at DESC').all()).results));
+app.get('/manage/promos', async (c) => c.json((await c.env.DB.prepare('SELECT * FROM promo_codes ORDER BY active DESC, created_at DESC').all()).results));
 
-app.post('/admin/promos', async (c) => {
+app.post('/manage/promos', async (c) => {
   const b = await c.req.json<Row>();
   const code = String(b.code ?? '').trim().toUpperCase();
   const value = Number(b.value), maxUses = b.max_uses ? Number(b.max_uses) : null, perPlayer = Number(b.per_player ?? 1);
@@ -890,7 +918,7 @@ app.post('/admin/promos', async (c) => {
   return c.json({ ok: true });
 });
 
-app.put('/admin/promos/:code', async (c) => {
+app.put('/manage/promos/:code', async (c) => {
   const { active } = await c.req.json<{ active: boolean }>();
   await q(c.env, 'UPDATE promo_codes SET active = ? WHERE code = ?', active ? 1 : 0, c.req.param('code')).run();
   return c.json({ ok: true });
@@ -913,7 +941,7 @@ app.post('/admin/tournaments', async (c) => {
     name, b.play_date, b.start_min, b.duration_min, b.format, minL, maxL, fee, maxE, String(b.details ?? '').slice(0, 2000), block, now()).first<{ id: number }>();
   const tid = r!.id;
   later(c, (async () => {
-    const { results } = await q(c.env, `SELECT email FROM users WHERE level BETWEEN ? AND ? AND name != ''`, minL, maxL).all<Row>();
+    const { results } = await q(c.env, `SELECT email FROM users WHERE role = 'player' AND level BETWEEN ? AND ? AND name != ''`, minL, maxL).all<Row>();
     await notify(c.env, results.map((u) => u.email), `New tournament: ${name}`,
       `${name} on ${b.play_date} at ${clock(b.start_min)}, for ${LEVELS[minL - 1]}${minL === maxL ? '' : ` to ${LEVELS[maxL - 1]}`} players${fee ? `, entry ${taka(fee)}` : ''}. Tap to sign up.`, '/#/events');
   })());
