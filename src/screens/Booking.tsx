@@ -177,6 +177,9 @@ export function BookingBody({ b, me, staff, reload, settings }: {
           <p className="muted small" style={{ margin: 0 }}>Free to drop out until {FREE_DROP_MINUTES} minutes before. After that your spot opens to others, but you pay your share unless someone takes it.</p>
         </>
       )}
+      {staff && b.status === 'confirmed' && future && (
+        <button className="btn danger" onClick={() => confirm(`Cancel this game for the club? The host gets ${taka(b.deposit)} back as credit and everyone is notified.`) && run(api(`/manage/bookings/${b.id}/cancel`, { body: {} }))}>Cancel game (club needs the court)</button>
+      )}
       {amHost && active && future && <button className="btn danger" onClick={cancel}>Cancel booking</button>}
     </>
   );

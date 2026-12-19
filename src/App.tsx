@@ -8,15 +8,18 @@ import BookingView from './screens/Booking.tsx';
 import Manage from './screens/Manage.tsx';
 import Events from './screens/Events.tsx';
 import { InstallScreen, NotificationsStep } from './screens/Setup.tsx';
+import { hideSplash } from './splash.ts';
 import { platform, isStandalone, pushSupported, permission, syncPush, updateAvailable } from './pwa.ts';
 
 const flag = (k: string) => localStorage.getItem(k) === '1';
 
 export default function App() {
   const [me, setMe] = useState<Me | null | undefined>(undefined);
+  const [offline, setOffline] = useState(false);
   const hash = useHash();
   const reload = useCallback(() => {
-    api<Me>('/me').then(setMe).catch((e) => setMe(e instanceof ApiError && e.status === 401 ? null : undefined));
+    setOffline(false);
+    api<Me>('/me').then(setMe).catch((e) => { if (e instanceof ApiError && e.status === 401) setMe(null); else setOffline(true); });
   }, []);
   useEffect(reload, [reload]);
   const [browserOk, setBrowserOk] = useState(flag('useBrowser'));
@@ -38,10 +41,17 @@ export default function App() {
     return () => { document.removeEventListener('visibilitychange', onVis); clearInterval(t); };
   }, []);
 
-  if (platform !== 'desktop' && !isStandalone() && !browserOk) {
+  const needsInstall = platform !== 'desktop' && !isStandalone() && !browserOk;
+  useEffect(() => { if (needsInstall || me !== undefined || offline) hideSplash(); }, [needsInstall, me, offline]);
+
+  if (needsInstall) {
     return <Shell><InstallScreen onSkip={() => { localStorage.setItem('useBrowser', '1'); setBrowserOk(true); }} /></Shell>;
   }
-  if (me === undefined) return <div className="shell"><main><p className="muted">Loading…</p></main></div>;
+  if (me === undefined) {
+    return offline
+      ? <Shell><div className="card empty"><p>Can't reach the club. Check your internet connection.</p><button className="btn" onClick={reload}>Try again</button></div></Shell>
+      : <Shell><p className="muted">Loading…</p></Shell>;
+  }
   if (me === null) return <Shell><Login onDone={reload} /></Shell>;
   if (!me.name) return <Shell><Profile me={me} first onDone={reload} /></Shell>;
   if (isStandalone() && pushSupported() && permission() === 'default' && !notifAsked) {

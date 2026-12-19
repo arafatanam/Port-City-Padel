@@ -4,7 +4,7 @@ import { BookingBody } from './Booking.tsx';
 import { dayLabel } from './Home.tsx';
 import { SlotGrid } from './Book.tsx';
 import { AdminPlayers, AdminPromos, AdminTournaments } from './Admin.tsx';
-import { addDays, clock, hours, taka, todayPlayDate } from '../shared/rules.ts';
+import { addDays, BOOK_AHEAD_DAYS, clock, hours, taka, todayPlayDate } from '../shared/rules.ts';
 
 type Tab = 'day' | 'pending' | 'prices' | 'players' | 'promos' | 'tournaments';
 const TABS: [Tab, string, boolean][] = [
@@ -39,7 +39,7 @@ export default function Manage({ me }: { me: Me }) {
 
 function Day({ settings }: { settings: Record<string, string> }) {
   const today = todayPlayDate();
-  const days = useMemo(() => Array.from({ length: 10 }, (_, i) => addDays(today, i - 1)), [today]);
+  const days = useMemo(() => Array.from({ length: BOOK_AHEAD_DAYS + 2 }, (_, i) => addDays(today, i - 1)), [today]);
   const [date, setDate] = useState(today);
   const [list, setList] = useState<Booking[] | null>(null);
   const [open, setOpen] = useState<number | null>(null);
@@ -55,6 +55,10 @@ function Day({ settings }: { settings: Record<string, string> }) {
           </button>
         ))}
       </div>
+      <label className="between">
+        <span className="muted">{dayLabel(date)} · or pick any date</span>
+        <input className="input" type="date" style={{ width: 170 }} value={date} onChange={(e) => { if (e.target.value) { setDate(e.target.value); setOpen(null); } }} />
+      </label>
       {open === null && <BlockCourt date={date} onDone={load} />}
       {list === null ? <p className="muted">Loading…</p> : list.length === 0 ? <div className="card empty">No bookings on {dayLabel(date)}.</div> : (
         list.map((b) => {
@@ -157,11 +161,11 @@ function BlockCourt({ date, onDone }: { date: string; onDone: () => void }) {
     try { await api('/manage/blocks', { body: { date, start_min: start, duration_min: dur, label } }); setOpenForm(false); setLabel(''); onDone(); }
     catch (e) { setErr((e as Error).message); }
   }
-  if (!openForm) return <button className="btn ghost" onClick={() => setOpenForm(true)}>Block the court (maintenance, event…)</button>;
+  if (!openForm) return <button className="btn ghost" onClick={() => setOpenForm(true)}>Block the court (tournament, maintenance…)</button>;
   return (
     <section className="card" aria-label="Block the court">
       <div className="between"><h2>Block the court</h2><button className="btn ghost small" onClick={() => setOpenForm(false)}>Close</button></div>
-      <input className="input" placeholder="Reason, e.g. Maintenance" aria-label="Reason" value={label} onChange={(e) => setLabel(e.target.value)} />
+      <input className="input" placeholder="Reason, e.g. Tournament" aria-label="Reason" value={label} onChange={(e) => setLabel(e.target.value)} />
       <div className="chips">
         {[60, 90, 120, 180, 240, 360, 780].map((d) => <button key={d} className="chip" aria-pressed={d === dur} onClick={() => setDur(d)}>{d === 780 ? 'All day' : hours(d)}</button>)}
       </div>

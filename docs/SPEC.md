@@ -56,6 +56,8 @@ Levels: **Beginner → Intermediate → Advanced → Pro**. Player picks their o
 ## Court Manager day view
 - Timeline of the day, walk-in bookings, block slots (maintenance/events), who has paid, extras.
 
+- Both admins can block the court on any date (tournament, maintenance), from 1 hour to all day. If a confirmed game is in the way, staff cancel it first: the host gets the full deposit back as credit and everyone is notified.
+
 ## Tournaments (Club Admin)
 - Create (date and time, levels allowed, entry fee, pairs or singles, max entries, details). The court is blocked for that time automatically, and players at those levels get an email.
 - Players sign up (pairs: partner from members or by name) and can withdraw while sign-up is open.

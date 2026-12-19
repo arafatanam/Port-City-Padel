@@ -702,6 +702,24 @@ app.post('/manage/bookings/:id/reject', async (c) => {
   return c.json({ ok: true });
 });
 
+// The club needs the court (tournament, maintenance): the host always gets the full deposit back as credit.
+app.post('/manage/bookings/:id/cancel', async (c) => {
+  const b = await loadBooking(c.env, Number(c.req.param('id')));
+  if (!b || b.kind !== 'game') return fail(c, 404, 'Booking not found.');
+  if (b.start_at <= now()) return fail(c, 400, 'This game has already started.');
+  const done = await q(c.env, `UPDATE bookings SET status = 'cancelled', cancelled_at = ? WHERE id = ? AND status = 'confirmed'`, now(), b.id).run();
+  if (!done.meta.changes) return fail(c, 409, 'Only a confirmed booking can be cancelled here.');
+  await c.env.DB.batch([
+    q(c.env, 'UPDATE users SET credit = credit + ? WHERE id = ?', b.deposit, b.host_id),
+    q(c.env, `UPDATE open_spots SET status = 'closed' WHERE booking_id = ? AND status = 'open'`, b.id),
+  ]);
+  await releasePromo(c.env, b.id);
+  // The waitlist is not told: staff clear a slot to use it.
+  later(c, notify(c.env, memberEmails(b, 0), `The club cancelled your game on ${b.play_date}`,
+    `The club needs the court, so the O2 Padel booking for ${when(b)} is cancelled. Nobody owes anything, and the host's deposit is back as credit for another time.`, '/#/book'));
+  return c.json({ ok: true, credit: b.deposit });
+});
+
 app.post('/manage/bookings/:id/extras', async (c) => {
   const id = Number(c.req.param('id'));
   const { label, amount, payer_ids } = await c.req.json<{ label: string; amount: number; payer_ids: number[] }>();
