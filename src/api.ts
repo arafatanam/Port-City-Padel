@@ -14,10 +14,15 @@ export async function api<T = any>(path: string, opts: { method?: string; body?:
   return data as T;
 }
 
-export type Me = { id: number; email: string; name: string; phone: string; level: number; role: string; credit: number };
+export async function savePhoto(photo: Blob) {
+  const res = await fetch('/api/me/photo', { method: 'PUT', body: photo });
+  if (!res.ok) throw new ApiError("The photo didn't upload. Try again.", res.status);
+}
+
+export type Me = { id: number; email: string; name: string; phone: string; level: number; role: string; credit: number; photo_at: number };
 export type Player = {
   id: number; user_id: number | null; name: string; level: number; is_host: number;
-  pay_method: 'bkash' | 'cash' | null; paid: number; share: number; due: number; phone?: string;
+  pay_method: 'bkash' | 'cash' | null; paid: number; share: number; due: number; phone?: string; photo_at: number | null;
   status: 'in' | 'left' | 'late';
 };
 export type Booking = {

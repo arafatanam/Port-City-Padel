@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, type Booking, type Me } from '../api.ts';
-import { LevelPick, go, initials } from '../ui.tsx';
+import { Avatar, LevelPick, go } from '../ui.tsx';
 import { dayLabel } from './Home.tsx';
 import { DayPicker, SlotGrid } from './Book.tsx';
 import {
@@ -101,7 +101,7 @@ export function BookingBody({ b, me, staff, reload, settings }: {
           return (
             <div key={p.id} className="stack" style={{ borderTop: '1px solid var(--line)', paddingTop: 10, opacity: p.status === 'left' ? 0.5 : 1 }}>
               <div className="row">
-                <span className="avatar">{initials(p.name)}</span>
+                <Avatar name={p.name} id={p.user_id} photo={p.photo_at} />
                 <span style={{ flex: 1, minWidth: 0 }}>
                   <span style={{ fontWeight: 700, display: 'block', textDecoration: gone ? 'line-through' : undefined }}>{p.name}{p.user_id === me?.id ? ' (you)' : ''}</span>
                   <span className="muted small">{LEVELS[p.level - 1]} · {p.is_host ? 'Host' : p.user_id ? 'Member' : 'Guest'}{staff && p.phone ? ` · ${p.phone}` : ''}</span>

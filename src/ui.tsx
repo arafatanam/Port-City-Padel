@@ -17,6 +17,62 @@ export function initials(name: string) {
   return name.split(/\s+/).filter((w) => /^\p{L}/u.test(w)).slice(0, 2).map((w) => w[0]!.toUpperCase()).join('') || '?';
 }
 
+/** Profile picture, or initials when there is none. */
+export function Avatar({ name, id, photo, size }: { name: string; id?: number | null; photo?: number | null; size?: number }) {
+  const style = size ? { width: size, height: size, flexBasis: size } : undefined;
+  return id && photo
+    ? <img className="avatar" style={style} src={`/api/photo/${id}?v=${photo}`} alt="" />
+    : <span className="avatar" style={style} aria-hidden="true">{initials(name)}</span>;
+}
+
+/** Six boxes for a login code or PIN. One real input sits on top, so paste and autofill still work. */
+export function CodeBoxes({ value, onChange, label, secret, invalid }: {
+  value: string; onChange: (v: string) => void; label: string; secret?: boolean; invalid?: boolean;
+}) {
+  return (
+    <div className="boxes">
+      <input inputMode="numeric" autoComplete={secret ? 'off' : 'one-time-code'} aria-label={label} aria-invalid={invalid} autoFocus
+        value={value} onChange={(e) => onChange(e.target.value.replace(/\D/g, '').slice(0, 6))} />
+      {Array.from({ length: 6 }, (_, i) => (
+        <span key={i} aria-hidden="true" className={i === Math.min(value.length, 5) ? 'on' : undefined}>{value[i] && (secret ? '•' : value[i])}</span>
+      ))}
+    </div>
+  );
+}
+
+/** Crops to a square and shrinks, so any phone photo uploads in a moment. */
+async function toAvatar(file: File): Promise<Blob> {
+  const img = await createImageBitmap(file);
+  const side = Math.min(img.width, img.height);
+  const canvas = Object.assign(document.createElement('canvas'), { width: 256, height: 256 });
+  canvas.getContext('2d')!.drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, 256, 256);
+  return new Promise((ok, no) => canvas.toBlob((b) => (b ? ok(b) : no()), 'image/jpeg', 0.85));
+}
+
+export function PhotoPick({ name, src, onPick }: { name: string; src?: string; onPick: (photo: Blob) => unknown }) {
+  const [preview, setPreview] = useState(src);
+  const [err, setErr] = useState('');
+  async function pick(file?: File) {
+    if (!file) return;
+    setErr('');
+    try {
+      const photo = await toAvatar(file).catch(() => { throw new Error("That picture can't be opened. Try another."); });
+      await onPick(photo);
+      setPreview(URL.createObjectURL(photo));
+    } catch (e) { setErr((e as Error).message); }
+  }
+  return (
+    <div className="stack" style={{ alignItems: 'center' }}>
+      <label className="photo">
+        {preview ? <img src={preview} alt="Your profile picture" /> : <span aria-hidden="true">{name.trim() ? initials(name) : <UserIcon />}</span>}
+        <b>{preview ? 'Change photo' : 'Add photo'}</b>
+        <input type="file" accept="image/*" onChange={(e) => { pick(e.target.files?.[0]); e.target.value = ''; }} />
+      </label>
+      {err && <p className="error" role="alert">{err}</p>}
+    </div>
+  );
+}
+
 export function LevelPick({ value, onChange, label = 'Level' }: { value: number; onChange: (n: number) => void; label?: string }) {
   return (
     <div className="field" role="group" aria-label={label}>

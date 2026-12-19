@@ -12,6 +12,7 @@ type Env = {
   EMAIL?: { send(msg: { to: string; from: string; subject: string; text: string }): Promise<unknown> };
   CLUB_ADMIN_PIN?: string;
   COURT_MANAGER_PIN?: string;
+  PLAYER_LOGIN?: string;
   MAIL_FROM: string;
   APP_URL?: string;
   DEV_LOG_CODES?: string;
@@ -24,7 +25,8 @@ type App = { Bindings: Env; Variables: { user: User } };
 type C = Context<App>;
 
 const app = new Hono<App>().basePath('/api');
-const SESSION_DAYS = 60;
+const SESSION_DAYS = 400; // the longest a browser keeps a cookie; renewed every time the app opens, so nobody is logged out
+const STAFF_EMAIL = '@staff.invalid'; // staff accounts made with a PIN have no real email
 const MIN = 60_000;
 const now = () => Date.now();
 const q = (env: Env, sql: string, ...args: unknown[]) => env.DB.prepare(sql).bind(...args);
@@ -44,7 +46,7 @@ function fail(c: C, status: 400 | 401 | 403 | 404 | 409 | 429, error: string) {
 
 async function sendEmail(env: Env, to: string[], subject: string, text: string) {
   const body = env.APP_URL ? `${text}\n\nOpen the app: ${env.APP_URL}` : text;
-  for (const addr of [...new Set(to.filter(Boolean))]) {
+  for (const addr of [...new Set(to.filter((e) => e && !e.endsWith(STAFF_EMAIL)))]) {
     if (env.EMAIL && env.DEV_LOG_CODES !== '1') {
       await env.EMAIL.send({ to: addr, from: env.MAIL_FROM, subject, text: body }).catch((e) => console.error('email failed', addr, e));
     } else console.log(`[email to ${addr}] ${subject} — ${text}`);
@@ -84,9 +86,20 @@ async function setting(env: Env, key: string): Promise<string> {
 
 const emailOk = (e: unknown): e is string => typeof e === 'string' && e.length <= 200 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
 
+async function startSession(c: C, userId: number) {
+  const token = crypto.randomUUID() + crypto.randomUUID();
+  await q(c.env, 'INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)', await sha256(token), userId, now() + SESSION_DAYS * 86400_000).run();
+  keepCookie(c, token);
+}
+const keepCookie = (c: C, token: string) =>
+  setCookie(c, 'sid', token, { httpOnly: true, secure: true, sameSite: 'Lax', path: '/', maxAge: SESSION_DAYS * 86400 });
+
+const loginOpen = (env: Env) => env.PLAYER_LOGIN === 'on';
+
 app.post('/auth/request', async (c) => {
+  if (!loginOpen(c.env)) return fail(c, 403, 'Player login opens soon.');
   const { email: raw } = await c.req.json<{ email: string }>();
-  if (!emailOk(raw)) return fail(c, 400, 'Enter a valid email.');
+  if (!emailOk(raw) || raw.trim().toLowerCase().endsWith(STAFF_EMAIL)) return fail(c, 400, 'Enter a valid email.');
   const email = raw.trim().toLowerCase();
   const prev = await q(c.env, 'SELECT sent_at FROM login_codes WHERE email = ?', email).first<{ sent_at: number }>();
   if (prev && now() - prev.sent_at < MIN) return fail(c, 429, 'Wait a minute before asking for a new code.');
@@ -99,6 +112,7 @@ app.post('/auth/request', async (c) => {
 });
 
 app.post('/auth/verify', async (c) => {
+  if (!loginOpen(c.env)) return fail(c, 403, 'Player login opens soon.');
   const { email: raw, code } = await c.req.json<{ email: string; code: string }>();
   if (!emailOk(raw) || !/^\d{6}$/.test(String(code))) return fail(c, 400, 'Enter the 6-digit code.');
   const email = raw.trim().toLowerCase();
@@ -108,22 +122,60 @@ app.post('/auth/verify', async (c) => {
     await q(c.env, 'UPDATE login_codes SET attempts = attempts + 1 WHERE email = ?', email).run();
     return fail(c, 400, 'Wrong code.');
   }
-  const token = crypto.randomUUID() + crypto.randomUUID();
   const user = await q(c.env,
     `INSERT INTO users (email, created_at) VALUES (?, ?) ON CONFLICT(email) DO UPDATE SET email = email RETURNING id`,
     email, now()).first<{ id: number }>();
+  await q(c.env, 'DELETE FROM login_codes WHERE email = ?', email).run();
+  await startSession(c, user!.id);
+  return c.json({ ok: true });
+});
+
+const PIN_TRIES = 5; // wrong PINs per network per hour
+const PIN_TRIES_ALL = 40; // and from everywhere together, so many networks can't share the guessing
+
+/** Counts one guess and returns how many this hour. Counting first means parallel guesses can't beat the limit. */
+async function countGuess(env: Env, who: string): Promise<number> {
+  const t = now();
+  return (await q(env,
+    `INSERT INTO pin_guesses (who, tries, resets_at) VALUES (?, 1, ?) ON CONFLICT(who) DO UPDATE SET
+       tries = CASE WHEN resets_at <= ? THEN 1 ELSE tries + 1 END,
+       resets_at = CASE WHEN resets_at <= ? THEN excluded.resets_at ELSE resets_at END
+     RETURNING tries`, who, t + 60 * MIN, t, t).first<{ tries: number }>())!.tries;
+}
+
+// Staff log in with their role's PIN. First call checks the PIN; the second adds a name and logs in.
+// The same name brings back the same profile, so a new phone doesn't make a second account.
+app.post('/staff/login', async (c) => {
+  const { role, pin, name } = await c.req.json<{ role: string; pin: string; name?: string }>();
+  if (role !== 'club_admin' && role !== 'court_manager') return fail(c, 400, 'Pick a portal.');
+  if (!/^\d{6}$/.test(String(pin))) return fail(c, 400, 'Enter the 6-digit PIN.');
+  const ip = c.req.header('CF-Connecting-IP') ?? 'local';
+  const who = await sha256(ip.includes(':') ? ip.split(':').slice(0, 4).join(':') : ip); // one IPv6 home = one /64
+  if ((await countGuess(c.env, who)) > PIN_TRIES || (await countGuess(c.env, 'all')) > PIN_TRIES_ALL) {
+    return fail(c, 429, 'Too many wrong PINs. Try again in an hour.');
+  }
+  const real = role === 'club_admin' ? c.env.CLUB_ADMIN_PIN : c.env.COURT_MANAGER_PIN;
+  if (!real || !/^\d{6}$/.test(real.trim())) return fail(c, 403, "This portal's PIN isn't set up yet.");
+  if ((await sha256(real.trim())) !== (await sha256(String(pin)))) return fail(c, 403, 'Wrong PIN.');
   await c.env.DB.batch([
-    q(c.env, 'DELETE FROM login_codes WHERE email = ?', email),
-    q(c.env, 'INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)', await sha256(token), user!.id, now() + SESSION_DAYS * 86400_000),
+    q(c.env, 'DELETE FROM pin_guesses WHERE who = ?', who),
+    q(c.env, `UPDATE pin_guesses SET tries = tries - 1 WHERE who = 'all'`),
   ]);
-  setCookie(c, 'sid', token, { httpOnly: true, secure: true, sameSite: 'Lax', path: '/', maxAge: SESSION_DAYS * 86400 });
+  if (name === undefined) return c.json({ ok: true });
+
+  const n = String(name).trim();
+  if (n.length < 2 || n.length > 40) return fail(c, 400, 'Enter your name (2–40 letters).');
+  const user = (await q(c.env, 'SELECT id FROM users WHERE role = ? AND email LIKE ? AND name = ? COLLATE NOCASE', role, `%${STAFF_EMAIL}`, n).first<{ id: number }>())
+    ?? (await q(c.env, 'INSERT INTO users (email, name, role, created_at) VALUES (?, ?, ?, ?) RETURNING id',
+      crypto.randomUUID() + STAFF_EMAIL, n, role, now()).first<{ id: number }>())!;
+  await startSession(c, user.id);
   return c.json({ ok: true });
 });
 
 // Prices, bKash number and tutorial links are public (the install screen shows before login).
 app.get('/settings', async (c) => {
   const { results } = await c.env.DB.prepare('SELECT key, value FROM settings').all<{ key: string; value: string }>();
-  return c.json(Object.fromEntries(results.map((r) => [r.key, r.value])));
+  return c.json({ ...Object.fromEntries(results.map((r) => [r.key, r.value])), login_open: loginOpen(c.env) });
 });
 
 // Everything below needs a session.
@@ -147,36 +199,43 @@ app.post('/auth/logout', async (c) => {
 
 // ---------- profile ----------
 
-app.get('/me', (c) => c.json(c.get('user')));
+app.get('/me', async (c) => {
+  const token = getCookie(c, 'sid')!;
+  await q(c.env, 'UPDATE sessions SET expires_at = ? WHERE token_hash = ?', now() + SESSION_DAYS * 86400_000, await sha256(token)).run();
+  keepCookie(c, token);
+  const u = c.get('user');
+  return c.json({ ...u, email: u.email.endsWith(STAFF_EMAIL) ? '' : u.email });
+});
 
 app.put('/me', async (c) => {
   const { name, phone, level } = await c.req.json<{ name: string; phone: string; level: number }>();
   const n = String(name ?? '').trim();
   const p = String(phone ?? '').replace(/[\s-]/g, '');
   if (n.length < 2 || n.length > 40) return fail(c, 400, 'Enter your name (2–40 letters).');
-  if (!/^(\+?880)?01[3-9]\d{8}$/.test(p)) return fail(c, 400, 'Enter a Bangladeshi mobile number, like 017XXXXXXXX.');
+  if (!(isStaff(c.get('user')) && p === '') && !/^(\+?880)?01[3-9]\d{8}$/.test(p)) return fail(c, 400, 'Enter a Bangladeshi mobile number, like 017XXXXXXXX.');
   if (!levelOk(level)) return fail(c, 400, 'Pick your level.');
   await q(c.env, 'UPDATE users SET name = ?, phone = ?, level = ? WHERE id = ?', n, p, level, c.get('user').id).run();
   return c.json({ ok: true });
 });
 
-// Staff PIN: turns this account into Club Admin or Court Manager. 5 wrong tries lock it for an hour.
-app.post('/staff/unlock', async (c) => {
-  const me = c.get('user') as User & { pin_tries: number; pin_locked_until: number };
-  const { pin } = await c.req.json<{ pin: string }>();
-  if (!/^\d{6}$/.test(String(pin))) return fail(c, 400, 'Enter the 6-digit PIN.');
-  // Count the try before checking it, so parallel guesses can't get past the limit.
-  const ok = await q(c.env,
-    `UPDATE users SET pin_tries = CASE WHEN pin_tries >= 5 THEN 1 ELSE pin_tries + 1 END,
-       pin_locked_until = CASE WHEN pin_tries = 4 THEN ? ELSE pin_locked_until END
-     WHERE id = ? AND pin_locked_until <= ?`, now() + 60 * MIN, me.id, now()).run();
-  if (!ok.meta.changes) return fail(c, 429, 'Too many wrong PINs. Try again in an hour.');
-  const hash = await sha256(String(pin));
-  const matches = async (env?: string) => !!env && /^\d{6}$/.test(env) && (await sha256(env)) === hash;
-  const role = (await matches(c.env.CLUB_ADMIN_PIN)) ? 'club_admin' : (await matches(c.env.COURT_MANAGER_PIN)) ? 'court_manager' : null;
-  if (!role) return fail(c, 403, 'Wrong PIN.');
-  await q(c.env, 'UPDATE users SET role = ?, pin_tries = 0, pin_locked_until = 0 WHERE id = ?', role, me.id).run();
-  return c.json({ role });
+app.put('/me/photo', async (c) => {
+  if (Number(c.req.header('content-length') ?? 0) > 200_000) return fail(c, 400, 'That photo is too large.');
+  const data = await c.req.arrayBuffer();
+  const head = new Uint8Array(data.slice(0, 3));
+  if (data.byteLength > 200_000 || head[0] !== 0xff || head[1] !== 0xd8 || head[2] !== 0xff) return fail(c, 400, "That photo can't be used.");
+  const id = c.get('user').id;
+  await c.env.DB.batch([
+    q(c.env, 'INSERT OR REPLACE INTO photos (user_id, data) VALUES (?, ?)', id, data),
+    q(c.env, 'UPDATE users SET photo_at = ? WHERE id = ?', now(), id),
+  ]);
+  return c.json({ ok: true });
+});
+
+// The address carries ?v=photo_at, so each picture can be kept by the phone until it changes.
+app.get('/photo/:id', async (c) => {
+  const r = await q(c.env, 'SELECT data FROM photos WHERE user_id = ?', Number(c.req.param('id'))).first<{ data: number[] }>();
+  if (!r) return fail(c, 404, 'No photo.');
+  return c.body(new Uint8Array(r.data), 200, { 'content-type': 'image/jpeg', 'x-content-type-options': 'nosniff', 'cache-control': 'private, max-age=31536000, immutable' });
 });
 
 // ---------- push notifications ----------
@@ -211,7 +270,7 @@ app.post('/push/test', async (c) => {
 app.get('/players', async (c) => {
   const term = (c.req.query('q') ?? '').trim().replace(/[%_]/g, '');
   if (term.length < 2) return c.json([]);
-  const { results } = await q(c.env, `SELECT id, name, level FROM users WHERE name LIKE ? AND name != '' AND id != ? ORDER BY name LIMIT 10`,
+  const { results } = await q(c.env, `SELECT id, name, level, photo_at FROM users WHERE name LIKE ? AND name != '' AND id != ? ORDER BY name LIMIT 10`,
     `%${term}%`, c.get('user').id).all();
   return c.json(results);
 });
@@ -293,7 +352,7 @@ async function loadBooking(env: Env, id: number): Promise<Row | null> {
   const b = await q(env, 'SELECT * FROM bookings WHERE id = ?', id).first<Row>();
   if (!b) return null;
   const players = (await q(env,
-    `SELECT p.*, COALESCE(u.name, p.guest_name) AS name, u.email, u.phone FROM booking_players p
+    `SELECT p.*, COALESCE(u.name, p.guest_name) AS name, u.email, u.phone, u.photo_at FROM booking_players p
      LEFT JOIN users u ON u.id = p.user_id WHERE p.booking_id = ? ORDER BY p.is_host DESC, p.id`, id).all<Row>()).results;
   const extras = (await q(env, 'SELECT * FROM extras WHERE booking_id = ? ORDER BY id', id).all<Row>())
     .results.map((e) => ({ ...e, payer_ids: JSON.parse(e.payer_ids) as number[] })) as Row[];
@@ -599,7 +658,7 @@ app.get('/tournaments/:id', async (c) => {
   const t = await q(c.env, 'SELECT * FROM tournaments WHERE id = ?', Number(c.req.param('id'))).first<Row>();
   if (!t) return fail(c, 404, 'Not found.');
   const { results } = await q(c.env,
-    `SELECT e.id, e.user_id, e.partner_id, e.paid, e.place, e.points, u.name, u.level, COALESCE(pu.name, e.partner_name) AS partner
+    `SELECT e.id, e.user_id, e.partner_id, e.paid, e.place, e.points, u.name, u.level, u.photo_at, COALESCE(pu.name, e.partner_name) AS partner
      FROM tournament_entries e JOIN users u ON u.id = e.user_id LEFT JOIN users pu ON pu.id = e.partner_id
      WHERE e.tournament_id = ? ORDER BY e.place IS NULL, e.place, e.id`, t.id).all();
   return c.json({ ...t, entries: results });

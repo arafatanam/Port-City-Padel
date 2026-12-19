@@ -1,18 +1,18 @@
-const ANIMATION_MS = 1900;
+// The opening screen lives in index.html so it shows before any JavaScript loads.
+// It plays in full on every launch, then either leaves or stays as the welcome screen.
+const el = document.getElementById('splash')!;
+const played = Promise.allSettled(
+  el.getAnimations({ subtree: true }).filter((a) => a.effect?.getComputedTiming().iterations === 1).map((a) => a.finished),
+);
 
-const splash = document.getElementById('splash');
-let hiding = false;
+/** Where the welcome buttons are drawn. */
+export const splashActions = document.getElementById('splash-actions')!;
 
-function close() {
-  if (!splash || hiding) return;
-  hiding = true;
-  splash.classList.add('out');
-  setTimeout(() => splash.remove(), 350);
-}
-splash?.addEventListener('click', close);
-
-/** The app is ready: let the opening animation (index.html) finish, then reveal. Tapping skips it. */
-export function hideSplash() {
-  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  setTimeout(close, still ? 0 : Math.max(0, ANIMATION_MS - performance.now()));
+let want: 'welcome' | 'hidden' | undefined;
+export function setSplash(mode: 'welcome' | 'hidden') {
+  want = mode;
+  played.then(() => {
+    el.classList.toggle('out', want === 'hidden');
+    if (want === 'welcome') el.classList.add('ask');
+  });
 }

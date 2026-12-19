@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import { api, type Me } from '../api.ts';
-import { LevelPick, go, initials } from '../ui.tsx';
+import { Avatar, LevelPick, go } from '../ui.tsx';
 import { dayLabel } from './Home.tsx';
 import {
   LEVELS, MAX_PLAYERS, HOLD_MINUTES, SPOT_CLOSE_MINUTES, addDays, todayPlayDate, freeStarts, clock, hours, courtPrice,
   deposit, discountFor, splitEven, startAt, taka, type Busy,
 } from '../shared/rules.ts';
 
-type Other = { user_id?: number; guest_name?: string; name: string; level: number };
+type Other = { user_id?: number; guest_name?: string; name: string; level: number; photo_at?: number };
 type Promo = { code: string; kind: 'percent' | 'fixed'; value: number };
 const DURATIONS = [60, 90, 120, 150, 180, 240];
 
@@ -146,9 +146,9 @@ export default function Book({ me, onBooked }: { me: Me; onBooked: () => void })
       <section className="stack" aria-label="Players">
         <h2>4 · Players ({others.length + 1}/{MAX_PLAYERS})</h2>
         <div className="card" style={{ gap: 4 }}>
-          <PlayerRow name={me.name} label={`${me.name} (you)`} level={me.level} tag="Host" />
+          <PlayerRow name={me.name} id={me.id} photo={me.photo_at} label={`${me.name} (you)`} level={me.level} tag="Host" />
           {others.map((o, i) => (
-            <PlayerRow key={i} name={o.name} level={o.level} tag={o.user_id ? 'Member' : 'Guest'}
+            <PlayerRow key={i} name={o.name} id={o.user_id} photo={o.photo_at} level={o.level} tag={o.user_id ? 'Member' : 'Guest'}
               onRemove={() => setOthers(others.filter((_, j) => j !== i))} />
           ))}
           {others.length + spots < MAX_PLAYERS - 1 && <AddPlayer taken={others.flatMap((o) => (o.user_id ? [o.user_id] : []))} onAdd={(o) => setOthers([...others, o])} />}
@@ -222,10 +222,10 @@ export default function Book({ me, onBooked }: { me: Me; onBooked: () => void })
   );
 }
 
-function PlayerRow({ name, label, level, tag, onRemove }: { name: string; label?: string; level: number; tag: string; onRemove?: () => void }) {
+function PlayerRow({ name, id, photo, label, level, tag, onRemove }: { name: string; id?: number; photo?: number; label?: string; level: number; tag: string; onRemove?: () => void }) {
   return (
     <div className="row" style={{ padding: '6px 0' }}>
-      <span className="avatar">{initials(name)}</span>
+      <Avatar name={name} id={id} photo={photo} />
       <span style={{ flex: 1, minWidth: 0 }}>
         <span style={{ fontWeight: 700, display: 'block' }}>{label ?? name}</span>
         <span className="muted small">{LEVELS[level - 1]} · {tag}</span>
@@ -235,11 +235,13 @@ function PlayerRow({ name, label, level, tag, onRemove }: { name: string; label?
   );
 }
 
+type Found = { id: number; name: string; level: number; photo_at: number };
+
 export function MemberSearch({ taken = [], onPick, placeholder = 'Type a name' }: {
-  taken?: number[]; onPick: (m: { id: number; name: string; level: number }) => void; placeholder?: string;
+  taken?: number[]; onPick: (m: Found) => void; placeholder?: string;
 }) {
   const [q, setQ] = useState('');
-  const [found, setFound] = useState<{ id: number; name: string; level: number }[]>([]);
+  const [found, setFound] = useState<Found[]>([]);
   useEffect(() => {
     if (q.trim().length < 2) { setFound([]); return; }
     const t = setTimeout(() => api(`/players?q=${encodeURIComponent(q.trim())}`).then(setFound), 250);
@@ -250,7 +252,7 @@ export function MemberSearch({ taken = [], onPick, placeholder = 'Type a name' }
       <input className="input" placeholder={placeholder} aria-label="Search members" value={q} onChange={(e) => setQ(e.target.value)} />
       {found.filter((f) => !taken.includes(f.id)).map((f) => (
         <button key={f.id} className="list-btn" onClick={() => { onPick(f); setQ(''); }}>
-          <span className="avatar">{initials(f.name)}</span>
+          <Avatar name={f.name} id={f.id} photo={f.photo_at} />
           <span style={{ flex: 1 }}>{f.name}<br /><span className="muted small">{LEVELS[f.level - 1]}</span></span>
           <span className="badge lime">Add</span>
         </button>
@@ -271,7 +273,7 @@ function AddPlayer({ taken, onAdd }: { taken: number[]; onAdd: (o: Other) => voi
         <button aria-pressed={mode === 'guest'} onClick={() => setMode('guest')}>Add guest</button>
       </div>
       {mode === 'member' ? (
-        <MemberSearch taken={taken} onPick={(f) => onAdd({ user_id: f.id, name: f.name, level: f.level })} />
+        <MemberSearch taken={taken} onPick={(f) => onAdd({ user_id: f.id, name: f.name, level: f.level, photo_at: f.photo_at })} />
       ) : (
         <>
           <input className="input" placeholder="Guest name" aria-label="Guest name" value={guest} onChange={(e) => setGuest(e.target.value)} />

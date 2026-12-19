@@ -161,7 +161,7 @@ function BlockCourt({ date, onDone }: { date: string; onDone: () => void }) {
     try { await api('/manage/blocks', { body: { date, start_min: start, duration_min: dur, label } }); setOpenForm(false); setLabel(''); onDone(); }
     catch (e) { setErr((e as Error).message); }
   }
-  if (!openForm) return <button className="btn ghost" onClick={() => setOpenForm(true)}>Block the court (tournament, maintenance…)</button>;
+  if (!openForm) return <button className="btn ghost" onClick={() => setOpenForm(true)}>Block the court</button>;
   return (
     <section className="card" aria-label="Block the court">
       <div className="between"><h2>Block the court</h2><button className="btn ghost small" onClick={() => setOpenForm(false)}>Close</button></div>

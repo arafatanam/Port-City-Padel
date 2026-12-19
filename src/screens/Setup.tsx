@@ -24,7 +24,7 @@ function Step({ n, children }: { n: number; children: React.ReactNode }) {
 }
 
 /** Shown on phones until the app is opened from the home screen. */
-export function InstallScreen({ onSkip }: { onSkip: () => void }) {
+export function InstallScreen() {
   const tut = useTutorials();
   const [ready, setReady] = useState(canPromptInstall());
   const [done, setDone] = useState(false);
@@ -74,9 +74,6 @@ export function InstallScreen({ onSkip }: { onSkip: () => void }) {
       )}
 
       {video && <a className="btn ghost" href={video} target="_blank" rel="noopener noreferrer">Watch the video guide</a>}
-      <button className="btn ghost small" style={{ alignSelf: 'center', border: 0, color: 'var(--muted)' }} onClick={onSkip}>
-        Continue in the browser (no notifications)
-      </button>
     </div>
   );
 }

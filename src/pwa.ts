@@ -58,15 +58,14 @@ export async function syncPush(): Promise<string | null> {
 
 // ---------- updates ----------
 
-const currentScript = () => document.querySelector<HTMLScriptElement>('script[type="module"][src*="/assets/"]')?.getAttribute('src');
+const builtFiles = (html: string) => [...html.matchAll(/(?:src|href)="(\/assets\/[^"]+)"/g)].map((m) => m[1]).sort().join();
 
 /** True when the server has a newer build than the one running. */
 export async function updateAvailable(): Promise<boolean> {
-  const mine = currentScript();
+  const mine = builtFiles(document.head.outerHTML);
   if (!mine) return false; // dev server
   try {
-    const html = await (await fetch('/', { cache: 'no-store' })).text();
-    const live = html.match(/src="(\/assets\/[^"]+\.js)"/)?.[1];
+    const live = builtFiles(await (await fetch('/', { cache: 'no-store' })).text());
     return !!live && live !== mine;
   } catch { return false; }
 }

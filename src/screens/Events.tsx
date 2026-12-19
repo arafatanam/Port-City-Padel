@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, type Me } from '../api.ts';
-import { initials } from '../ui.tsx';
+import { Avatar } from '../ui.tsx';
 import { dayLabel } from './Home.tsx';
 import { MemberSearch } from './Book.tsx';
 import { LEVELS, clock, hours, taka } from '../shared/rules.ts';
@@ -10,7 +10,7 @@ export type Tournament = {
   min_level: number; max_level: number; entry_fee: number; max_entries: number; details: string;
   status: 'open' | 'closed' | 'finished' | 'cancelled'; entries?: number; my_entry?: number | null;
 };
-export type Entry = { id: number; user_id: number; partner_id: number | null; paid: number; place: number | null; points: number; name: string; level: number; partner: string | null };
+export type Entry = { id: number; user_id: number; partner_id: number | null; paid: number; place: number | null; points: number; name: string; level: number; partner: string | null; photo_at: number };
 
 export const levelRange = (t: Tournament) =>
   t.min_level === t.max_level ? LEVELS[t.min_level - 1] : `${LEVELS[t.min_level - 1]} – ${LEVELS[t.max_level - 1]}`;
@@ -110,7 +110,7 @@ function TournamentDetail({ id, me, onClose }: { id: number; me: Me; onClose: ()
         <h2>{t.status === 'finished' ? 'Results' : `Entries (${t.entries.length}/${t.max_entries})`}</h2>
         {t.entries.length === 0 ? <span className="muted">No one yet. Be the first!</span> : t.entries.map((e) => (
           <div key={e.id} className="row">
-            <span className="avatar">{e.place ? `#${e.place}` : initials(e.name)}</span>
+            {e.place ? <span className="avatar">#{e.place}</span> : <Avatar name={e.name} id={e.user_id} photo={e.photo_at} />}
             <span style={{ flex: 1 }}>
               <b>{e.name}{e.partner ? ` & ${e.partner}` : ''}</b><br />
               <span className="muted small">{e.place ? placeLabel(e.place) : LEVELS[e.level - 1]}{e.points ? ` · ${e.points} pts` : ''}</span>

@@ -29,9 +29,10 @@ Generate the push keys once and never change them: changing them switches off no
 
 Your app address until the domain is bought: Worker → **Settings → Domains & Routes** shows the `…workers.dev` URL.
 
-## 4. Login codes before the domain exists
-Login codes are sent by email, and Cloudflare can only send email from a domain you own. Until then:
-- **Testing only:** add a Text variable `DEV_LOG_CODES` = `1`. Codes are then written to Worker → **Logs** instead of emailed, so you can log in yourself. Remove it before real players use the app.
+## 4. Player login is off until the domain exists
+Login codes are sent by email, and Cloudflare can only send email from a domain you own. Until then **Log in** shows "Player login opens soon". Staff are not affected: they use their PIN.
+
+To test as a player before that, add two Text variables: `PLAYER_LOGIN` = `on` and `DEV_LOG_CODES` = `1`. Codes are then written to Worker → **Logs** instead of emailed. Remove both when you finish testing.
 
 ## 5. When the domain is bought
 1. Dashboard → **Domain Registration → Register Domains** → buy it.
@@ -39,19 +40,19 @@ Login codes are sent by email, and Cloudflare can only send email from a domain 
 3. Switch to **Workers Paid** ($5/month) so email reaches everyone, not just verified addresses.
 4. In `wrangler.jsonc` set `MAIL_FROM` to `noreply@<your domain>`, commit.
 5. Worker → **Settings → Domains & Routes → Add → Custom domain** → your domain.
-6. Remove `DEV_LOG_CODES`.
+6. Remove `DEV_LOG_CODES` and add the Text variable `PLAYER_LOGIN` = `on`. Player login is now open.
 
 People who installed the app from the `workers.dev` address must reinstall it from the new domain (it counts as a different app). Best to buy the domain before inviting players.
 
 ## 6. First run
-1. Open the address on your phone → follow the install steps → open the app from the home screen → log in, then **Profile → Staff access** and enter the Club Admin PIN.
+1. Open the address on your phone → follow the install steps → open the app from the home screen → tap **Club Admin**, enter the PIN, then add your name and photo.
 2. Allow notifications, then **Profile → Send a test notification**.
 3. **Desk → Prices:** set the club's bKash number, ball price, and the links to your iPhone and Android tutorial videos (they appear on the install screen).
 
 ## Updates
 - No app store: the app on each phone is the website.
 - When you push to GitHub, Cloudflare deploys in 1–2 minutes.
-- An app that's closed loads the new version next time it's opened. An app that's open reloads itself when it comes back to the screen, or shows "New version ready · tap to update".
+- An app that's closed loads the new version next time it's opened. An app that's open on Home reloads itself when it comes back to the screen; on any other page it shows "New version ready · tap to update".
 - Home-screen icon and app name changes can take a few days to show on Android and need a reinstall on iPhone. Everything else updates right away.
 
 ## Logs

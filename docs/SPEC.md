@@ -17,7 +17,7 @@ Mobile-first web app (installable PWA) for booking **O2 Padel** at **Oxygen Spor
 | **Club Admin** | players and levels, rankings (set after tournament matches), tournaments, promo codes, everything else |
 | **Court Manager** | court price, racket/ball prices, extras on bookings, mark payments received, day view, walk-ins, block slots |
 
-Staff access: log in, then Profile → Staff access → 6-digit PIN (one PIN per role). The account keeps the role; the Club Admin can remove it in Desk → Players. 5 wrong PINs lock the account's PIN entry for an hour.
+Staff access: Club Admin and Court Manager buttons on the opening screen → 6-digit PIN (one per role) → name and photo. No email. The same name brings back the same profile. The Club Admin can remove the role in Desk → Players. 5 wrong PINs lock that network out for an hour (40 an hour from everywhere).
 
 Levels: **Beginner → Intermediate → Advanced → Pro**. Player picks their own; Club Admin can change it.
 
@@ -64,12 +64,17 @@ Levels: **Beginner → Intermediate → Advanced → Pro**. Player picks their o
 - Club Admin closes sign-up, marks fees paid, and after the event sets each entry's place and ranking points.
 - Rankings: total points per player, grouped by level.
 
+## Opening screen
+- Padel animation on every launch. It can't be skipped and also plays with reduced motion on (club's decision). Then Log in (main), with Club Admin and Court Manager below. People already logged in go straight to the app.
+
 ## Login
-- Email + **6-digit one-time code** (no password). Phone number saved on the profile.
+- Email + **6-digit one-time code** (no password). Phone number and photo saved on the profile.
+- Switched off until the domain can send email (`PLAYER_LOGIN`).
+- Nobody is logged out automatically: the login renews each time the app opens (browsers cap it at 400 days without opening).
 - Later, if SMS is approved: phone number + SMS code.
 
 ## Install (the normal way in)
-- On phones, the website shows an install screen until it's opened from the home screen: iPhone steps (Safari → Share → Add to Home Screen), Android "Install app" button or ⋮ steps, links to the club's tutorial videos (set in Desk → Prices), and help for in-app browsers (Messenger, Instagram…). A small "Continue in the browser" link remains for edge cases.
+- On phones, the website shows an install screen until it's opened from the home screen: iPhone steps (Safari → Share → Add to Home Screen), Android "Install app" button or ⋮ steps, links to the club's tutorial videos (set in Desk → Prices), and help for in-app browsers (Messenger, Instagram…). There is no way past it in a phone browser.
 - Login happens inside the installed app (on iPhone the home-screen app doesn't share the browser's login).
 - Computers skip the install screen (staff).
 

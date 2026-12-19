@@ -66,7 +66,6 @@ main { flex: 1; padding: 6px 16px calc(96px + var(--safe-b)); display: flex; fle
 .field label { font-size: 14px; font-weight: 700; }
 .input { min-height: 52px; padding: 0 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--bg); font-size: 17px; width: 100%; }
 .input:focus { border-color: var(--accent); outline: none; }
-.code { letter-spacing: 0.5em; font-size: 26px; text-align: center; font-weight: 800; }
 
 .avatar { width: 40px; height: 40px; flex: 0 0 40px; border-radius: 50%; background: var(--tint); display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 14px; }
 .badge { display: inline-flex; align-items: center; padding: 3px 9px; border-radius: 999px; background: var(--tint); font-size: 12px; font-weight: 700; color: var(--ink); white-space: nowrap; }
@@ -94,3 +93,24 @@ main { flex: 1; padding: 6px 16px calc(96px + var(--safe-b)); display: flex; fle
 .chip.full { background: transparent; border-style: dashed; color: var(--muted); }
 .chip.full:disabled { opacity: 0.5; }
 .chip:disabled { cursor: default; }
+
+img.avatar { object-fit: cover; }
+
+.boxes { position: relative; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; max-width: 360px; width: 100%; }
+.boxes input { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; padding: 0; background: none; color: transparent; caret-color: transparent; outline: none; font-size: 17px; z-index: 1; }
+.boxes input::selection { background: transparent; }
+.boxes span { height: 60px; display: flex; align-items: center; justify-content: center; border-radius: 12px; border: 1.5px solid var(--line); background: var(--surface); font-size: 26px; font-weight: 800; }
+.boxes input[aria-invalid='true'] ~ span { border-color: var(--danger); }
+.boxes input:focus ~ .on { border-color: var(--primary); box-shadow: 0 0 0 3px rgb(212 245 60 / 0.16); }
+
+.photo { display: flex; flex-direction: column; align-items: center; gap: 8px; cursor: pointer; position: relative; }
+.photo > img, .photo > span { width: 96px; height: 96px; border-radius: 50%; object-fit: cover; background: var(--tint); border: 2px solid var(--line); display: flex; align-items: center; justify-content: center; font-size: 32px; font-weight: 800; color: var(--muted); }
+.photo b { font-size: 14px; color: var(--accent); padding: 4px 0; }
+.photo input { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; font-size: 0; }
+.photo:focus-within { outline: 3px solid var(--accent); outline-offset: 4px; border-radius: 16px; }
+
+.welcome { padding: 30px 4px 8px; display: flex; flex-direction: column; align-items: center; }
+.welcome .btn { min-height: 60px; font-size: 18px; border-radius: 16px; }
+.welcome p { margin: 0; min-height: 44px; display: flex; align-items: center; text-align: center; font-size: 14px; color: #c5d2e6; }
+.welcome > div { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; width: 100%; }
+.welcome > div button { min-height: 46px; border-radius: 12px; border: 1px solid rgb(154 180 220 / 0.2); background: #14233d; color: #a9b8d0; font-weight: 600; font-size: 14px; cursor: pointer; }

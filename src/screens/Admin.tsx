@@ -30,7 +30,7 @@ export function AdminPlayers({ me }: { me: Me }) {
           <button className="list-btn" style={{ padding: 0 }} onClick={() => setOpen(open === p.id ? null : p.id)} aria-expanded={open === p.id}>
             <span style={{ flex: 1 }}>
               <b>{p.name}</b><br />
-              <span className="muted small">{p.phone} · {p.email}</span>
+              <span className="muted small">{[p.phone, p.email.endsWith('@staff.invalid') ? 'PIN login' : p.email].filter(Boolean).join(' · ')}</span>
             </span>
             <span className="stack" style={{ alignItems: 'flex-end', gap: 4 }}>
               <span className="badge">{LEVELS[p.level - 1]}</span>
