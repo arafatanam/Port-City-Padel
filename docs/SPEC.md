@@ -14,14 +14,14 @@ Mobile-first web app (installable PWA) for booking **O2 Padel** at **Oxygen Spor
 | Role | Can do |
 |---|---|
 | Player | profile, self-chosen level, book, join open spots, pay share, use promo codes and credit |
-| **Club Admin** | players and levels, rankings (set after tournament matches), tournaments, promo codes, everything else |
-| **Court Manager** | court price, racket/ball prices, extras on bookings, mark payments received, day view, walk-ins, block slots |
+| **Club Admin** | tournaments, match scores, points and rankings, players and levels, promo codes |
+| **Court Manager** | runs each slot: call, extend, rackets and balls, finish, payment done; prices, blocking the court, promo codes |
 
 Staff access: Club Admin and Court Manager buttons on the opening screen → 6-digit PIN (one per role). No email. One profile per role: its name and photo are asked for once, then the PIN alone logs in on any phone. 5 wrong PINs lock that network out for an hour (40 an hour from everywhere).
 
 Each role has its own app, with no player screens:
-- **Club Admin:** Events (tournaments), Rankings, Players, Promos, Court (see the day, block it, clear a game).
-- **Court Manager:** Court (same, plus extras and payments), Deposits, Prices (court, racket, balls, bKash number, tutorial links), Promos. Gets a notification for every deposit to check.
+- **Club Admin:** Events (tournaments), Rankings, Players, Promos. No court screen: tournaments block the court by themselves.
+- **Court Manager:** Court (day view, blocking, every game), Payments (games to finish or collect, from any day), Prices (court, racket, ball, tutorial links), Promos.
 
 Levels: **Beginner → Intermediate → Advanced → Pro**. Player picks their own; Club Admin can change it.
 
@@ -34,17 +34,19 @@ Levels: **Beginner → Intermediate → Advanced → Pro**. Player picks their o
 ## Pricing
 - Court: **৳3,000 per hour**, charged per 30 min (৳1,500). 1h ৳3,000 · 1.5h ৳4,500 · 2h ৳6,000 · 3h ৳9,000. Court Manager can change the hourly rate.
 - Racket rent: **৳250 per racket per booking**, whatever the duration (Court Manager can change it).
-- Balls: price set by the Court Manager, added per booking.
-- Promo codes (Club Admin): % or fixed amount off, expiry date, total-use limit, per-player limit.
+- Balls: 1 or 2 per addition, same price each.
+- Racket and ball prices are typed when adding them to a bill; the last price used stays the default.
+- Promo codes (both admins): % or fixed amount off, expiry date, total-use limit, per-player limit.
 
 ## Booking and payment
 1. Host picks date, start time and duration, then adds players: existing members from search, or guests by name + level.
-2. Host pays a **deposit of 25% of the court price** (bKash Send Money + transaction ID for now; merchant gateway later). With 4 players the deposit equals the host's own share.
-   Until the bKash merchant account exists, the slot is held **20 min** while the Court Manager checks the transaction ID; unconfirmed holds are released.
-3. If the host cancels **at least 1 hour before start**, the deposit becomes **credit** in their account and is used automatically on their next booking. Cancelling later forfeits the deposit. Every player in the booking gets an email when the host cancels.
-4. Remaining amount is split. Each player picks **bKash or Cash**. Court Manager marks each share paid.
-5. Racket rent split modes: everyone · only the players who used rackets · one named player.
-6. Extras (balls, rackets) can be added by the Court Manager before or after the game; shares are recalculated.
+   Guests: when booking, a popup asks for their emails (optional). They get the game details and how to join the app. If they sign up with that email, the game and bill are already in their account. Someone who already has the app is added as a member.
+2. **No deposit for now** (`DEPOSITS_ON` in `src/shared/rules.ts`; the whole bKash deposit flow comes back when it's `true`). The booking is confirmed at once. Hosts can cancel until the game starts.
+3. **30 minutes before**, the Court Manager is notified to call or text the host: *Coming*, or *Not coming* (cancels the slot, tells the players and the waitlist). It also works after the start time if nobody shows up.
+4. During the game the Court Manager can **extend by 30 minutes** if the court is free; the price goes up with it.
+5. Rackets, balls or anything else are added to the bill: for everyone, or only for chosen players.
+6. **Finish slot** sends every player their share (guests by email; the host is told what guests without email owe). Players pay at the centre: bKash QR code or cash. Nothing is paid in the app.
+7. **Payment done** closes it; players can also be marked paid one by one. If the bill goes up afterwards, whoever owes more is unpaid again.
 
 ## Open spots ("find a 2nd/3rd/4th")
 - Host opens 1–3 spots, each with a minimum level (e.g. "Intermediate or higher").
@@ -55,17 +57,16 @@ Levels: **Beginner → Intermediate → Advanced → Pro**. Player picks their o
 
 ## Waitlist and reminders
 - Waitlist on a full slot; email when it frees up (cancel, released hold, reschedule, removed block).
-- Reminder email 2h before the game, with each player's share.
+- Reminder 2h before the game, with each player's share.
 
-## Court Manager day view
-- Timeline of the day, walk-in bookings, block slots (maintenance/events), who has paid, extras.
-
-- Both admins can block the court on any date (tournament, maintenance), from 1 hour to all day. If a confirmed game is in the way, staff cancel it first: the host gets the full deposit back as credit and everyone is notified.
+## Blocking the court
+- The Court Manager can block any date (maintenance, events), from 1 hour to all day. A game in the way must be cancelled first; its players are notified.
 
 ## Tournaments (Club Admin)
-- Create (date and time, levels allowed, entry fee, pairs or singles, max entries, details). The court is blocked for that time automatically, and players at those levels get an email.
-- Players sign up (pairs: partner from members or by name) and can withdraw while sign-up is open.
-- Club Admin closes sign-up, marks fees paid, and after the event sets each entry's place and ranking points.
+- Create: one or more days at the same hours (Thu and Fri, 5–7 PM), levels, entry fee, pairs or singles, max entries, details. The court is blocked automatically on every day, and players at those levels are notified.
+- Everything can be edited until it's finished. Moving days frees the old ones, blocks the new ones and notifies entrants.
+- Players sign up (pairs: partner from members or by name) and can withdraw while sign-up is open. The Club Admin can also add entries.
+- The Club Admin adds matches with scores and winners (players see them), then gives each entry a place and points. Both partners get the points.
 - Rankings: total points per player, grouped by level.
 
 ## Opening screen
@@ -85,7 +86,7 @@ Levels: **Beginner → Intermediate → Advanced → Pro**. Player picks their o
 ## Notifications
 - Push notifications to the installed app. Asked once after the first login; a card on Home and Profile when they're off; "Send a test notification" in Profile.
 - Every game message goes by push. People without notifications on get it by email instead. Login codes are always email.
-- Updates: no offline cache, so the app always loads the latest version; an open app shows a "New version ready" popup that can only be answered with Restart (held back during deposit payment).
+- Updates: no offline cache, so the app always loads the latest version; an open app shows a "New version ready" popup that can only be answered with Restart (held back on the last booking step).
 
 ## Hosting — all on Cloudflare
 - One Worker: API (Hono) + the React app as static assets.
@@ -93,8 +94,5 @@ Levels: **Beginner → Intermediate → Advanced → Pro**. Player picks their o
 - Cloudflare Email Service for email (needs Workers Paid, $5/month).
 - Domain bought on Cloudflare.
 
-## Court Manager extras
-- Block the court for maintenance or events.
-
 ## Not in scope
-- Change logs, player-entered match results, "book again next week", tournament brackets, online payment gateway (until the merchant account exists), SMS.
+- Change logs, player-entered match results, "book again next week", automatic tournament brackets, paying inside the app, SMS from the app.

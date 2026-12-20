@@ -4,7 +4,7 @@ import { Loading, go } from '../ui.tsx';
 import { NotificationsCard } from './Setup.tsx';
 import { LEVELS, MAX_PLAYERS, clock, hours, taka } from '../shared/rules.ts';
 
-type Row = { id: number; play_date: string; start_min: number; duration_min: number; status: string; held_until: number | null; host_id: number; open_spots: number };
+type Row = { id: number; play_date: string; start_min: number; duration_min: number; status: string; held_until: number | null; finished_at: number | null; host_id: number; open_spots: number };
 type Spot = { id: number; min_level: number; booking_id: number; play_date: string; start_min: number; duration_min: number; court_price: number; discount: number; host_name: string; players: number };
 type Wait = { id: number; play_date: string; start_min: number; duration_min: number; notified: number };
 
@@ -45,7 +45,7 @@ export default function Home({ me }: { me: Me }) {
           <a key={r.id} href={`#/b/${r.id}`} className="card" style={{ textDecoration: 'none', color: 'inherit' }}>
             <div className="between">
               <span className="head" style={{ fontSize: 24 }}>{dayLabel(r.play_date)} · {clock(r.start_min)}</span>
-              {r.status === 'held' ? <span className="badge warn">Deposit check</span> : <span className="badge lime">Confirmed</span>}
+              {r.finished_at ? <span className="badge warn">Finished · pay now</span> : r.status === 'held' ? <span className="badge warn">Deposit check</span> : <span className="badge lime">Confirmed</span>}
             </div>
             <span className="muted">
               {hours(r.duration_min)}{r.host_id === me.id ? ' · You are the host' : ''}

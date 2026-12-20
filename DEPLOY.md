@@ -30,7 +30,7 @@ Generate the push keys once and never change them: changing them switches off no
 Your app address until the domain is bought: Worker → **Settings → Domains & Routes** shows the `…workers.dev` URL.
 
 ## 4. Test login until the domain exists
-Login codes are sent by email, and Cloudflare can only send email from a domain you own. Until then the app is in test mode: **Log in** → any email → code `000000`. It opens player accounts only; staff always need their PIN.
+Login codes and guest invites are sent by email, and Cloudflare can only send email from a domain you own. Until then the app is in test mode: **Log in** → any email → code `000000`. It opens player accounts only; staff always need their PIN.
 
 Anyone with the link can use this code, with any email. Don't share the link or take real bookings yet.
 
@@ -47,12 +47,12 @@ People who installed the app from the `workers.dev` address must reinstall it fr
 ## 6. First run
 1. Open the address on your phone → follow the install steps → open the app from the home screen → tap **Club Admin**, enter the PIN, then add your name and photo.
 2. Allow notifications, then **Profile → Send a test notification**.
-3. **Desk → Prices:** set the club's bKash number, ball price, and the links to your iPhone and Android tutorial videos (they appear on the install screen).
+3. As Court Manager, open **Prices:** set the court, racket and ball prices, and the links to your iPhone and Android tutorial videos (they appear on the install screen).
 
 ## Updates
 - No app store: the app on each phone is the website.
 - When you push to GitHub, Cloudflare deploys in 1–2 minutes.
-- An app that's closed loads the new version next time it's opened. An app that's open shows a "New version ready" popup with a Restart button. It can't be closed. It waits only while someone is on the deposit payment step.
+- An app that's closed loads the new version next time it's opened. An app that's open shows a "New version ready" popup with a Restart button. It can't be closed. It waits only while someone is on the last booking step.
 - Home-screen icon and app name changes can take a few days to show on Android and need a reinstall on iPhone. Everything else updates right away.
 
 ## Logs

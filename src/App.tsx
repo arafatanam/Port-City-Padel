@@ -5,10 +5,11 @@ import { Login, Profile, StaffLogin, Welcome, portalName, type Portal } from './
 import Home from './screens/Home.tsx';
 import Book from './screens/Book.tsx';
 import BookingView from './screens/Booking.tsx';
-import { Day, Pending, Prices } from './screens/Manage.tsx';
+import { DEPOSITS_ON } from './shared/rules.ts';
+import { Day, Payments, Pending, Prices } from './screens/Manage.tsx';
 import { AdminPlayers, AdminPromos, AdminTournaments } from './screens/Admin.tsx';
 import Events, { Rankings } from './screens/Events.tsx';
-import { InstallScreen, NotificationsCard, NotificationsStep } from './screens/Setup.tsx';
+import { InstallScreen, NotificationsStep } from './screens/Setup.tsx';
 import { setSplash } from './splash.ts';
 import { platform, isStandalone, pushSupported, permission, syncPush, updateAvailable } from './pwa.ts';
 
@@ -22,10 +23,10 @@ const TABS: Record<string, Tab[]> = {
   club_admin: [
     { page: '', label: 'Events', icon: CupIcon }, { page: 'rankings', label: 'Rankings', icon: RankIcon },
     { page: 'players', label: 'Players', icon: PeopleIcon }, { page: 'promos', label: 'Promos', icon: TagIcon },
-    { page: 'court', label: 'Court', icon: CalIcon },
   ],
   court_manager: [
-    { page: '', label: 'Court', icon: CalIcon }, { page: 'deposits', label: 'Deposits', icon: CheckIcon },
+    { page: '', label: 'Court', icon: CalIcon }, { page: 'payments', label: 'Payments', icon: CheckIcon },
+    ...(DEPOSITS_ON ? [{ page: 'deposits', label: 'Deposits', icon: CheckIcon }] : []),
     { page: 'prices', label: 'Prices', icon: CashIcon }, { page: 'promos', label: 'Promos', icon: TagIcon },
   ],
 };
@@ -76,7 +77,7 @@ export default function App() {
       ? <Shell><div className="card empty"><p>Can't reach the club. Check your internet connection.</p><button className="btn" onClick={reload}>Try again</button></div></Shell>
       : <Shell><Loading /></Shell>;
   }
-  // While someone is paying their deposit the popup waits, so they don't lose the form after sending money.
+  // On the last booking step the popup waits, so nobody loses a filled-in booking.
   const popup = update && !paying && <UpdatePopup />;
   const page = hash.split('/')[1] ?? '', id = hash.split('/')[2];
 
@@ -106,15 +107,15 @@ export default function App() {
     if (page === 'rankings') [title, screen] = ['Rankings', <Rankings me={me} />];
     else if (page === 'players') [title, screen] = ['Players', <AdminPlayers me={me} />];
     else if (page === 'promos') [title, screen] = ['Promo codes', <AdminPromos />];
-    else if (page === 'court') [title, screen] = ['Court', <Day cashier={false} />];
     else if (page === 'profile') [title, screen] = ['Your profile', profile];
     else [title, screen] = ['Tournaments', <AdminTournaments />];
   } else if (me.role === 'court_manager') {
-    if (page === 'deposits') [title, screen] = ['Deposits', <Pending />];
+    if (page === 'payments') [title, screen] = ['Payments', <Payments />];
+    else if (page === 'deposits') [title, screen] = ['Deposits', <Pending />];
     else if (page === 'prices') [title, screen] = ['Prices', <Prices />];
     else if (page === 'promos') [title, screen] = ['Promo codes', <AdminPromos />];
     else if (page === 'profile') [title, screen] = ['Your profile', profile];
-    else [title, screen] = ['Court', <><NotificationsCard missing="new deposits to check" /><Day cashier /></>];
+    else [title, screen] = ['Court', <Day />];
   } else if (page === 'book') screen = <Book me={me} step={id} onBooked={reload} onPaying={setPaying} />;
   else if (page === 'b' && id) screen = <BookingView id={Number(id)} me={me} onChange={reload} />;
   else if (page === 'profile') [title, screen] = ['Your profile', profile];

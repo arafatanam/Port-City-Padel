@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { LEVELS } from './shared/rules.ts';
 
 export function useHash(): string {
@@ -14,9 +14,11 @@ export function useHash(): string {
 export const go = (h: string) => { location.hash = h; };
 
 /** Back button for a screen opened over a list. Starts that screen at the top. */
-export const Back = ({ onClick, label = 'Back' }: { onClick: () => void; label?: string }) => (
-  <button type="button" className="btn ghost small back" ref={(el) => { el?.closest('main')?.scrollTo(0, 0); }} onClick={onClick}>← {label}</button>
-);
+export function Back({ onClick, label = 'Back' }: { onClick: () => void; label?: string }) {
+  const ref = useRef<HTMLButtonElement>(null);
+  useEffect(() => { ref.current?.closest('main')?.scrollTo(0, 0); }, []);
+  return <button type="button" className="btn ghost small back" ref={ref} onClick={onClick}>← {label}</button>;
+}
 
 /** Placeholder cards while a screen loads for the first time. */
 export const Loading = ({ rows = 2 }: { rows?: number }) => (

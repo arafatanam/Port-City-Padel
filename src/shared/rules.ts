@@ -7,11 +7,14 @@ export const STEP = 30;
 export const MIN_DURATION = 60;
 export const HOLD_MINUTES = 20;
 export const CANCEL_FOR_CREDIT_MINUTES = 60;
+/** Off for now: bookings confirm at once and everyone pays at the centre. Turn on to bring back the bKash deposit. */
+export const DEPOSITS_ON = false;
 export const DEPOSIT_RATE = 0.25;
 export const MAX_PLAYERS = 4;
 export const FREE_DROP_MINUTES = 45; // a joined player can drop out for free until 45 min before
 export const SPOT_CLOSE_MINUTES = 30; // open spots stop taking players 30 min before
 export const REMINDER_MINUTES = 120;
+export const CALL_MINUTES = 30; // the Court Manager calls the host this long before the game
 export const BOOK_AHEAD_DAYS = 30;
 
 const MIN = 60_000;
@@ -82,8 +85,8 @@ export function courtPrice(durationMin: number, hourlyRate: number): number {
   return Math.round((hourlyRate * durationMin) / 60);
 }
 
-export function deposit(netCourtPrice: number): number {
-  return Math.round(netCourtPrice * DEPOSIT_RATE);
+export function deposit(netCourtPrice: number, on: boolean = DEPOSITS_ON): number {
+  return on ? Math.round(netCourtPrice * DEPOSIT_RATE) : 0;
 }
 
 export function discountFor(price: number, promo: { kind: 'percent' | 'fixed'; value: number } | null): number {

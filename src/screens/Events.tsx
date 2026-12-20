@@ -3,14 +3,23 @@ import { api, useGet, type Me } from '../api.ts';
 import { Avatar, Back, Loading, ask } from '../ui.tsx';
 import { dayLabel } from './Home.tsx';
 import { MemberSearch } from './Book.tsx';
-import { LEVELS, clock, hours, taka } from '../shared/rules.ts';
+import { range } from './TimePick.tsx';
+import { LEVELS, taka } from '../shared/rules.ts';
 
 export type Tournament = {
-  id: number; name: string; play_date: string; start_min: number; duration_min: number; format: 'pairs' | 'singles';
+  id: number; name: string; play_date: string; dates: string[]; start_min: number; duration_min: number; format: 'pairs' | 'singles';
   min_level: number; max_level: number; entry_fee: number; max_entries: number; details: string;
   status: 'open' | 'closed' | 'finished' | 'cancelled'; entries?: number; my_entry?: number | null;
 };
 export type Entry = { id: number; user_id: number; partner_id: number | null; paid: number; place: number | null; points: number; name: string; level: number; partner: string | null; photo_at: number };
+
+export type Match = { id: number; round: string; a_entry: number; b_entry: number; score: string; winner: number | null };
+export type TournamentFull = Omit<Tournament, 'entries'> & { entries: Entry[]; matches: Match[] };
+
+/** "Thu 24 Dec, Fri 25 Dec · 5:00 – 7:00 PM" */
+export const tournamentWhen = (t: Pick<Tournament, 'dates' | 'start_min' | 'duration_min'>) =>
+  `${t.dates.map(dayLabel).join(', ')} · ${range({ start: t.start_min, dur: t.duration_min })}`;
+export const sideName = (e?: Entry) => (e ? `${e.name}${e.partner ? ` & ${e.partner}` : ''}` : '');
 
 export const levelRange = (t: Pick<Tournament, 'min_level' | 'max_level'>) =>
   t.min_level === t.max_level ? LEVELS[t.min_level - 1] : `${LEVELS[t.min_level - 1]} – ${LEVELS[t.max_level - 1]}`;
@@ -45,7 +54,7 @@ function Tournaments({ me }: { me: Me }) {
             <span className="head" style={{ fontSize: 24 }}>{t.name}</span>
             {t.my_entry ? <span className="badge lime">You're in</span> : <span className={`badge ${t.status === 'open' ? 'blue' : ''}`}>{statusText[t.status]}</span>}
           </span>
-          <span className="muted">{dayLabel(t.play_date)} · {clock(t.start_min)} · {t.format === 'pairs' ? 'Pairs' : 'Singles'} · {levelRange(t)}</span>
+          <span className="muted">{tournamentWhen(t)} · {t.format === 'pairs' ? 'Pairs' : 'Singles'} · {levelRange(t)}</span>
           <span className="muted small">{t.entries}/{t.max_entries} {t.format === 'pairs' ? 'pairs' : 'players'}{t.entry_fee ? ` · entry ${taka(t.entry_fee)}` : ' · free'}</span>
         </button>
       ))}
@@ -54,9 +63,8 @@ function Tournaments({ me }: { me: Me }) {
 }
 
 function TournamentDetail({ id, me, onClose }: { id: number; me: Me; onClose: () => void }) {
-  const [t, load] = useGet<Omit<Tournament, 'entries'> & { entries: Entry[] }>(`/tournaments/${id}`);
-  const [partner, setPartner] = useState<{ id?: number; name: string } | null>(null);
-  const [partnerName, setPartnerName] = useState('');
+  const [t, load] = useGet<TournamentFull>(`/tournaments/${id}`);
+  const [partner, setPartner] = useState<Partner>({ name: '' });
   const [err, setErr] = useState('');
   if (!t) return <Loading />;
 
@@ -64,7 +72,7 @@ function TournamentDetail({ id, me, onClose }: { id: number; me: Me; onClose: ()
   const fits = me.level >= t.min_level && me.level <= t.max_level;
   const full = t.entries.length >= t.max_entries;
   const run = (p: Promise<unknown>) => { setErr(''); p.then(load).catch((e) => setErr(e.message)); };
-  const enter = () => run(api(`/tournaments/${id}/enter`, { body: partner?.id ? { partner_id: partner.id } : { partner_name: partner?.name ?? partnerName } }));
+  const enter = () => run(api(`/tournaments/${id}/enter`, { body: partnerBody(partner) }));
 
   return (
     <section className="stack" style={{ gap: 14 }}>
@@ -72,7 +80,7 @@ function TournamentDetail({ id, me, onClose }: { id: number; me: Me; onClose: ()
       <div className="hero">
         <span className="badge blue" style={{ alignSelf: 'flex-start' }}>{statusText[t.status]}</span>
         <h1>{t.name}</h1>
-        <span className="muted" style={{ color: '#b9c6da' }}>{dayLabel(t.play_date)} · {clock(t.start_min)} – {clock(t.start_min + t.duration_min)} ({hours(t.duration_min)}) · O2 Padel</span>
+        <span className="muted" style={{ color: '#b9c6da' }}>{tournamentWhen(t)} · O2 Padel</span>
         <span className="muted" style={{ color: '#b9c6da' }}>{t.format === 'pairs' ? 'Pairs' : 'Singles'} · {levelRange(t)} · {t.entry_fee ? `entry ${taka(t.entry_fee)}${t.format === 'pairs' ? ' per pair' : ''}` : 'free entry'}</span>
         {t.details && <p style={{ margin: 0, whiteSpace: 'pre-line' }}>{t.details}</p>}
       </div>
@@ -82,16 +90,8 @@ function TournamentDetail({ id, me, onClose }: { id: number; me: Me; onClose: ()
           <h2>Sign up</h2>
           {!fits ? <span className="muted">This one is for {levelRange(t)} players.</span> : full ? <span className="muted">Full. Check back in case someone withdraws.</span> : (
             <>
-              {t.format === 'pairs' && (partner ? (
-                <div className="between"><span>Partner: <b>{partner.name}</b></span><button className="btn ghost small" onClick={() => setPartner(null)}>Change</button></div>
-              ) : (
-                <>
-                  <span style={{ fontWeight: 700, fontSize: 14 }}>Your partner</span>
-                  <MemberSearch taken={[me.id]} onPick={(m) => setPartner(m)} placeholder="Search a member" />
-                  <input className="input" placeholder="…or type their name" aria-label="Partner name" value={partnerName} onChange={(e) => setPartnerName(e.target.value)} />
-                </>
-              ))}
-              <button className="btn" disabled={t.format === 'pairs' && !partner && partnerName.trim().length < 2} onClick={enter}>
+              {t.format === 'pairs' && <PartnerPick value={partner} onChange={setPartner} taken={[me.id]} />}
+              <button className="btn" disabled={t.format === 'pairs' && partner.name.trim().length < 2} onClick={enter}>
                 Sign up{t.entry_fee ? ` · pay ${taka(t.entry_fee)} at the desk` : ''}
               </button>
             </>
@@ -102,6 +102,13 @@ function TournamentDetail({ id, me, onClose }: { id: number; me: Me; onClose: ()
         <button className="btn ghost" onClick={async () => (await ask('Withdraw from this tournament?', 'Withdraw')) && run(api(`/tournaments/${id}/enter`, { method: 'DELETE' }))}>Withdraw</button>
       )}
       {err && <p className="error" role="alert">{err}</p>}
+
+      {t.matches.length > 0 && (
+        <div className="card">
+          <h2>Matches</h2>
+          {t.matches.map((m) => <MatchLine key={m.id} m={m} entries={t.entries} />)}
+        </div>
+      )}
 
       <div className="card">
         <h2>{t.status === 'finished' ? 'Results' : `Entries (${t.entries.length}/${t.max_entries})`}</h2>
@@ -117,6 +124,38 @@ function TournamentDetail({ id, me, onClose }: { id: number; me: Me; onClose: ()
         ))}
       </div>
     </section>
+  );
+}
+
+/** One match: both sides, winner in bold lime, score on the right. */
+export function MatchLine({ m, entries }: { m: Match; entries: Entry[] }) {
+  return (
+    <div className="between" style={{ borderTop: '1px solid var(--line)', paddingTop: 10 }}>
+      <span>
+        {m.round && <span className="muted small" style={{ display: 'block' }}>{m.round}</span>}
+        {[m.a_entry, m.b_entry].map((id) => (
+          <span key={id} style={{ display: 'block', fontWeight: m.winner === id ? 800 : 500, color: m.winner === id ? 'var(--primary)' : undefined }}>
+            {sideName(entries.find((e) => e.id === id))}{m.winner === id ? ' (won)' : ''}
+          </span>
+        ))}
+      </span>
+      <b style={{ textAlign: 'right' }}>{m.score || <span className="muted small">Not played yet</span>}</b>
+    </div>
+  );
+}
+
+export type Partner = { id?: number; name: string };
+export const partnerBody = (p: Partner) => (p.id ? { partner_id: p.id } : { partner_name: p.name });
+
+/** A member from search, or just a typed name. */
+export function PartnerPick({ value, onChange, taken }: { value: Partner; onChange: (p: Partner) => void; taken: number[] }) {
+  if (value.id) return <div className="between"><span>Partner: <b>{value.name}</b></span><button className="btn ghost small" onClick={() => onChange({ name: '' })}>Change</button></div>;
+  return (
+    <>
+      <span style={{ fontWeight: 700, fontSize: 14 }}>Partner</span>
+      <MemberSearch taken={taken} onPick={(m) => onChange({ id: m.id, name: m.name })} placeholder="Search a member" />
+      <input className="input" placeholder="…or type their name" aria-label="Partner name" value={value.name} onChange={(e) => onChange({ name: e.target.value })} />
+    </>
   );
 }
 

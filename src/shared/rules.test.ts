@@ -47,7 +47,7 @@ test('prices', () => {
   assert.equal(courtPrice(60, 3000), 3000);
   assert.equal(courtPrice(90, 3000), 4500);
   assert.equal(courtPrice(180, 3000), 9000);
-  assert.equal(deposit(4500), 1125);
+  assert.equal(deposit(4500, true), 1125);
   assert.equal(discountFor(4500, { kind: 'percent', value: 10 }), 450);
   assert.equal(discountFor(4500, { kind: 'fixed', value: 9999 }), 4500);
 });
@@ -69,7 +69,7 @@ test('shares: court split + racket modes', () => {
   const sum = [...s.values()].reduce((a, b) => a + b, 0);
   assert.equal(sum, 4500 + 250 + 500 + 400);
   // host share always covers the deposit with up to 4 players
-  assert.ok(s.get(1)! >= deposit(4500));
+  assert.ok(s.get(1)! >= deposit(4500, true));
 });
 
 test('drop-out, open spot and reschedule windows', () => {

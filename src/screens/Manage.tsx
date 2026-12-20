@@ -1,59 +1,83 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { api, useGet, type Booking } from '../api.ts';
 import { Back, Loading, ask } from '../ui.tsx';
 import { BookingBody } from './Booking.tsx';
+import { NotificationsCard } from './Setup.tsx';
 import { dayLabel } from './Home.tsx';
 import { LengthCard, TimePick, range, type Slot } from './TimePick.tsx';
-import { addDays, BOOK_AHEAD_DAYS, OPEN_MINUTES, clock, hours, taka, todayPlayDate, type Busy } from '../shared/rules.ts';
+import { addDays, BOOK_AHEAD_DAYS, DEPOSITS_ON, OPEN_MINUTES, clock, hours, taka, todayPlayDate, type Busy } from '../shared/rules.ts';
 
-/** The court, day by day. Both admins can block it; only the Court Manager (cashier) handles money. */
-export function Day({ cashier }: { cashier: boolean }) {
-  const [settings] = useGet<Record<string, string>>('/settings');
+function Badge({ b }: { b: Booking }) {
+  const due = b.players.reduce((a, p) => a + (p.paid || p.status === 'left' ? 0 : p.due), 0);
+  const left = b.start_at - Date.now();
+  if (b.kind === 'block') return <span className="badge blue">Blocked</span>;
+  if (b.status === 'held') return <span className="badge warn">Deposit</span>;
+  if (b.finished_at) return due > 0 ? <span className="badge warn">{taka(due)} to collect</span> : <span className="badge lime">Paid</span>;
+  if (left <= 0) return Date.now() < b.start_at + b.duration_min * 60_000 ? <span className="badge blue">Playing</span> : <span className="badge warn">Finish slot</span>;
+  if (b.coming) return <span className="badge lime">Coming</span>;
+  return left <= 60 * 60_000 ? <span className="badge warn">Call now</span> : <span className="badge">Booked</span>;
+}
+
+/** Games as cards; tapping one opens it in place of the list. */
+function Games({ list, load, day, children, empty }: { list: Booking[] | null; load: () => void; day?: boolean; children?: React.ReactNode; empty: string }) {
+  const [settings, loadSettings] = useGet<Record<string, string>>('/settings');
+  const [open, setOpen] = useState<number | null>(null);
+  const [last, setLast] = useState<Booking>(); // keeps a game on screen after it leaves the list (just paid)
+  const opened = open === null ? undefined : list?.find((b) => b.id === open) ?? last;
+  useEffect(() => { if (open !== null) api<Booking>(`/bookings/${open}`).then(setLast).catch(() => {}); }, [open, list]);
+  if (opened && opened.id === open) {
+    return (
+      <>
+        <Back onClick={() => setOpen(null)} label="All games" />
+        <BookingBody b={opened} me={null} staff settings={settings ?? undefined} reload={() => { load(); loadSettings(); }} />
+      </>
+    );
+  }
+  return (
+    <>
+      {children}
+      {list === null ? <Loading /> : list.length === 0 ? <div className="card empty">{empty}</div> : list.map((b) => (
+        <button key={b.id} className="card list-btn" style={{ display: 'flex', flexDirection: 'column', alignItems: 'stretch', gap: 6 }} onClick={() => { setLast(b); setOpen(b.id); }}>
+          <span className="between">
+            <span className="head" style={{ fontSize: 24 }}>{range({ start: b.start_min, dur: b.duration_min })}</span>
+            <Badge b={b} />
+          </span>
+          <span className="muted">{day ? '' : `${dayLabel(b.play_date)} · `}{hours(b.duration_min)} · {b.kind === 'block' ? b.label : b.players.filter((p) => p.status !== 'left').map((p) => p.name.split(' ')[0]).join(', ')}{b.spots.length ? ` · ${b.spots.length} open spot${b.spots.length > 1 ? 's' : ''}` : ''}</span>
+        </button>
+      ))}
+    </>
+  );
+}
+
+/** The court, day by day. */
+export function Day() {
   const today = todayPlayDate();
   const days = useMemo(() => Array.from({ length: BOOK_AHEAD_DAYS + 2 }, (_, i) => addDays(today, i - 1)), [today]);
   const [date, setDate] = useState(today);
   const [list, load] = useGet<Booking[]>(`/manage/day?date=${date}`);
-  const [open, setOpen] = useState<number | null>(null);
-  const opened = list?.find((b) => b.id === open);
-  if (opened) {
-    return (
-      <>
-        <Back onClick={() => setOpen(null)} label="All bookings" />
-        <BookingBody b={opened} me={null} staff cashier={cashier} settings={settings ?? undefined} reload={load} />
-      </>
-    );
-  }
-
   return (
-    <>
+    <Games key={date} list={list} load={load} day empty={`No bookings on ${dayLabel(date)}.`}>
+      <NotificationsCard missing="the reminders to call each host" />
       <div className="chips">
         {days.map((d) => (
-          <button key={d} className="chip" aria-pressed={d === date} onClick={() => { setDate(d); setOpen(null); }}>
+          <button key={d} className="chip" aria-pressed={d === date} onClick={() => setDate(d)}>
             {d === today ? 'Today' : dayLabel(d).split(' ')[0]}<small>{dayLabel(d).split(' ').slice(1).join(' ')}</small>
           </button>
         ))}
       </div>
       <label className="between">
         <span className="muted">{dayLabel(date)} · or pick any date</span>
-        <input className="input" type="date" style={{ width: 170 }} value={date} onChange={(e) => { if (e.target.value) { setDate(e.target.value); setOpen(null); } }} />
+        <input className="input" type="date" style={{ width: 170 }} value={date} onChange={(e) => { if (e.target.value) setDate(e.target.value); }} />
       </label>
-      <BlockCourt key={date} date={date} onDone={load} />
-      {list === null ? <Loading /> : list.length === 0 ? <div className="card empty">No bookings on {dayLabel(date)}.</div> : (
-        list.map((b) => {
-          const due = b.players.reduce((a, p) => a + (p.paid || p.status === 'left' ? 0 : p.due), 0);
-          return (
-            <button key={b.id} className="card list-btn" style={{ display: 'flex', flexDirection: 'column', alignItems: 'stretch', gap: 6 }} onClick={() => setOpen(b.id)}>
-              <span className="between">
-                <span className="head" style={{ fontSize: 24 }}>{clock(b.start_min)} – {clock(b.start_min + b.duration_min)}</span>
-                {b.kind === 'block' ? <span className="badge blue">Blocked</span> : b.status === 'held' ? <span className="badge warn">Deposit</span> : cashier && due > 0 ? <span className="badge blue">{taka(due)} to collect</span> : <span className="badge lime">{cashier ? 'All paid' : 'Booked'}</span>}
-              </span>
-              <span className="muted">{hours(b.duration_min)} · {b.kind === 'block' ? b.label : b.players.filter((p) => p.status !== 'left').map((p) => p.name.split(' ')[0]).join(', ')}{b.spots.length ? ` · ${b.spots.length} open spot${b.spots.length > 1 ? 's' : ''}` : ''}</span>
-            </button>
-          );
-        })
-      )}
-    </>
+      <BlockCourt date={date} onDone={load} />
+    </Games>
   );
+}
+
+/** Every game that started and isn't finished or fully paid, from any day. */
+export function Payments() {
+  const [list, load] = useGet<Booking[]>('/manage/open');
+  return <Games list={list} load={load} empty="Nothing to collect. Games show up here once they start, until everyone has paid." />;
 }
 
 export function Pending() {
@@ -100,9 +124,9 @@ function PriceForm({ settings, msg, setMsg, onSaved }: { settings: Record<string
   const [v, setV] = useState(settings);
   const fields: [string, string, string][] = [
     ['hourly_rate', 'Court price per hour (৳)', 'numeric'],
-    ['racket_price', 'Racket rent per booking (৳)', 'numeric'],
-    ['ball_price', 'Balls, per can/set (৳)', 'numeric'],
-    ['bkash_number', 'Club bKash number', 'tel'],
+    ['racket_price', 'Racket rent, each (৳)', 'numeric'],
+    ['ball_price', 'Ball, each (৳)', 'numeric'],
+    ...(DEPOSITS_ON ? [['bkash_number', 'Club bKash number', 'tel'] as [string, string, string]] : []),
     ['tutorial_ios', 'iPhone install video link', 'url'],
     ['tutorial_android', 'Android install video link', 'url'],
   ];

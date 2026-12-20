@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, useGet, type Me } from '../api.ts';
 import { Lengths, TimePick, range, type Slot } from './TimePick.tsx';
 import { Avatar, Back, LevelPick, LevelRow, Loading } from '../ui.tsx';
@@ -44,7 +44,7 @@ export function SlotGrid({ date, dur, busy, value, onPick, onFull }: {
   );
 }
 
-/** Three short steps: when, who, deposit. The step is in the address, so the phone's back gesture works. */
+/** Three short steps: when, who, check and book. The step is in the address, so the phone's back gesture works. */
 export default function Book({ me, step, onBooked, onPaying }: { me: Me; step?: string; onBooked: () => void; onPaying: (p: boolean) => void }) {
   const [date, setDate] = useState(() => (freeStarts(todayPlayDate(), MIN_DURATION, []).length ? todayPlayDate() : addDays(todayPlayDate(), 1)));
   const [slot, setSlot] = useState<Slot | null>(null);
@@ -60,6 +60,8 @@ export default function Book({ me, step, onBooked, onPaying }: { me: Me; step?: 
   const [err, setErr] = useState('');
   const [note, setNote] = useState('');
   const [sending, setSending] = useState(false);
+  const [inviting, setInviting] = useState(false);
+  const guests = others.filter((o) => !o.user_id);
 
   // Someone else may take the time while this screen is open.
   useEffect(() => {
@@ -95,14 +97,14 @@ export default function Book({ me, step, onBooked, onPaying }: { me: Me; step?: 
     } catch (x) { setErr((x as Error).message); }
   }
 
-  async function submit() {
-    setErr(''); setSending(true);
+  async function submit(emails: string[] = []) {
+    setInviting(false); setErr(''); setSending(true);
     try {
       const b = await api<{ id: number }>('/bookings', {
         body: {
           date, start_min: slot!.start, duration_min: slot!.dur, trx, promo: promo?.code,
           spots: { count: spotsAllowed ? spots : 0, min_level: spotLevel },
-          players: others.map(({ user_id, guest_name, level }) => ({ user_id, guest_name, level })),
+          players: others.map((o) => ({ user_id: o.user_id, guest_name: o.guest_name, level: o.level, guest_email: o.user_id ? undefined : emails[guests.indexOf(o)] })),
         },
       });
       onBooked();
@@ -191,15 +193,15 @@ export default function Book({ me, step, onBooked, onPaying }: { me: Me; step?: 
       {at === 'pay' && slot && (
         <>
           <Back onClick={() => history.back()} />
-          <h1>Pay the deposit</h1>
+          <h1>{dep ? 'Pay the deposit' : 'Check and book'}</h1>
           <section className="card" aria-label="Summary">
             <div className="lines">
               <div className="between"><span>{dayLabel(date)} · {range(slot)}</span><span>{taka(price)}</span></div>
               {discount > 0 && <div className="between"><span>Promo {promo!.code}</span><span>−{taka(discount)}</span></div>}
               <div className="between"><span className="muted">{players > 1 ? `Split ${players} ways` : 'Players'}</span><span className="muted">{players > 1 ? `about ${taka(each.at(-1)!)} each` : 'just you'}</span></div>
-              <div className="between"><span>Deposit (25%, from you)</span><span>{taka(dep)}</span></div>
+              {dep > 0 && <div className="between"><span>Deposit (25%, from you)</span><span>{taka(dep)}</span></div>}
               {credit > 0 && <div className="between"><span>Your credit</span><span>−{taka(credit)}</span></div>}
-              <div className="between total"><span>Pay now by bKash</span><span>{taka(payNow)}</span></div>
+              <div className="between total"><span>{dep ? 'Pay now by bKash' : 'Court total'}</span><span>{taka(dep ? payNow : price - discount)}</span></div>
             </div>
             {!promo ? (
               <div className="row">
@@ -225,16 +227,46 @@ export default function Book({ me, step, onBooked, onPaying }: { me: Me; step?: 
                 </div>
                 <span className="muted small">We hold the slot for {HOLD_MINUTES} minutes while the Court Manager checks it.</span>
               </>
+            ) : dep === 0 ? (
+              <p style={{ margin: 0 }}><b>Nothing to pay now.</b> After the game, everyone pays their share at the centre by bKash QR or cash. Rackets and balls are added then.</p>
             ) : <p className="muted" style={{ margin: 0 }}>Your credit covers the deposit. The booking is confirmed straight away.</p>}
             {err && <p className="error" role="alert">{err}</p>}
-            <button className="btn" disabled={sending || (payNow > 0 && trx.length < 8)} onClick={submit}>
+            <button className="btn" disabled={sending || (payNow > 0 && trx.length < 8)} onClick={() => (guests.length ? setInviting(true) : submit())}>
               {sending ? 'Booking…' : payNow > 0 ? 'Book and send for checking' : 'Book now'}
             </button>
-            <p className="muted small" style={{ margin: 0 }}>Cancel 1 hour or more before and the deposit comes back as credit. The rest is split on the day, by bKash or cash.</p>
+            <p className="muted small" style={{ margin: 0 }}>{dep
+              ? 'Cancel 1 hour or more before and the deposit comes back as credit. The rest is split on the day, by bKash or cash.'
+              : "The club calls you about 30 minutes before to check you're coming. Can't make it? Cancel in the app so others can play."}</p>
           </section>
+          {inviting && <GuestInvites names={guests.map((g) => g.name)} onClose={() => setInviting(false)} onBook={submit} />}
         </>
       )}
     </div>
+  );
+}
+
+/** Popup before booking: emails for guests, so they get the game details and how to join the app. */
+function GuestInvites({ names, onClose, onBook }: { names: string[]; onClose: () => void; onBook: (emails: string[]) => void }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const [emails, setEmails] = useState(() => names.map(() => ''));
+  useEffect(() => { ref.current!.showModal(); }, []);
+  const some = emails.some((e) => e.trim());
+  return (
+    <dialog ref={ref} className="sheet" onClose={onClose} onClick={(e) => { if (e.target === ref.current) onClose(); }}>
+      <form className="stack" style={{ gap: 14 }} onSubmit={(e) => { e.preventDefault(); onBook(emails.map((x) => x.trim())); }}>
+        <h2>Invite your guest{names.length > 1 ? 's' : ''}</h2>
+        <p className="muted">We email them the game details and how to get the app. They don't need it for this game: they pay at the centre, by bKash QR or cash.</p>
+        {names.map((n, i) => (
+          <div key={i} className="field">
+            <label htmlFor={`ge${i}`}>{n}'s email</label>
+            <input id={`ge${i}`} className="input" type="email" inputMode="email" autoComplete="off" autoCapitalize="none" placeholder="Optional"
+              value={emails[i]} onChange={(e) => setEmails(emails.map((x, j) => (j === i ? e.target.value : x)))} />
+          </div>
+        ))}
+        <button className="btn">{some ? 'Send and book' : 'Book without inviting'}</button>
+        <button type="button" className="btn ghost" onClick={onClose}>Go back</button>
+      </form>
+    </dialog>
   );
 }
 

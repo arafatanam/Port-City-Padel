@@ -4,7 +4,7 @@ import { Avatar, LevelRow, Loading, ask, go } from '../ui.tsx';
 import { dayLabel } from './Home.tsx';
 import { DayPicker, SlotGrid } from './Book.tsx';
 import {
-  LEVELS, MAX_PLAYERS, FREE_DROP_MINUTES, SPOT_CLOSE_MINUTES, cancelGivesCredit, canDropFree, canReschedule, spotsOpen,
+  LEVELS, MAX_PLAYERS, OPEN_MINUTES, STEP, FREE_DROP_MINUTES, SPOT_CLOSE_MINUTES, cancelGivesCredit, canDropFree, canReschedule, spotsOpen,
   clock, hours, taka, type Busy,
 } from '../shared/rules.ts';
 
@@ -22,12 +22,13 @@ export default function BookingView({ id, me, onChange }: { id: number; me: Me; 
 export function StatusBadge({ b }: { b: Booking }) {
   if (b.kind === 'block') return <span className="badge blue">Court blocked</span>;
   if (b.status === 'held') return <span className="badge warn">Checking deposit</span>;
+  if (b.finished_at) return <span className="badge">Finished</span>;
   if (b.status === 'confirmed') return <span className="badge lime">Confirmed</span>;
   return <span className="badge">{b.status === 'cancelled' ? 'Cancelled' : 'Released'}</span>;
 }
 
-export function BookingBody({ b, me, staff, cashier, reload, settings }: {
-  b: Booking; me: Me | null; staff: boolean; cashier?: boolean; reload: () => void; settings?: Record<string, string>;
+export function BookingBody({ b, me, staff, reload, settings }: {
+  b: Booking; me: Me | null; staff: boolean; reload: () => void; settings?: Record<string, string>;
 }) {
   const [err, setErr] = useState('');
   const [spotLevel, setSpotLevel] = useState(me?.level ?? 1);
@@ -35,9 +36,12 @@ export function BookingBody({ b, me, staff, cashier, reload, settings }: {
   const active = b.status === 'held' || b.status === 'confirmed';
   const future = b.start_at > Date.now();
   const mine = b.players.find((p) => p.user_id === me?.id && p.status === 'in');
+  const owing = b.players.filter((p) => p.status !== 'left' && !p.paid).reduce((a, p) => a + p.due, 0);
+  const total = b.court_price - b.discount + b.extras.reduce((a, e) => a + e.amount, 0);
+  const host = b.players[0];
+  const myBill = b.players.find((p) => p.user_id === me?.id && p.status !== 'left' && !p.paid);
   const run = (p: Promise<unknown>) => { setErr(''); return p.then(reload).catch((e) => setErr(e.message)); };
 
-  const setMethod = (pid: number, method: string) => run(api(`/bookings/${b.id}/players/${pid}/method`, { method: 'PUT', body: { method } }));
   const togglePaid = (pid: number, paid: boolean) => run(api(`/manage/players/${pid}/paid`, { method: 'PUT', body: { paid } }));
 
   if (b.kind === 'block') {
@@ -56,7 +60,7 @@ export function BookingBody({ b, me, staff, cashier, reload, settings }: {
 
   async function cancel() {
     const credit = b.status === 'confirmed' ? cancelGivesCredit(b.start_at) : true;
-    const msg = credit
+    const msg = !b.deposit ? 'Cancel this booking? Everyone in the game is notified.' : credit
       ? 'Cancel this booking? Your deposit comes back as credit. Everyone in the game is notified.'
       : 'Less than 1 hour to go: the deposit will NOT come back. Cancel anyway?';
     if (!(await ask(msg, 'Cancel booking'))) return;
@@ -83,15 +87,39 @@ export function BookingBody({ b, me, staff, cashier, reload, settings }: {
         {b.status === 'held' && !staff && (
           <span className="small" style={{ color: '#ffd98a' }}>The Court Manager is checking the bKash deposit. If it isn't confirmed by {new Date(b.held_until!).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}, the slot is released.</span>
         )}
+        {b.finished_at && myBill && myBill.due > 0 && (
+          <span><b>Your share is {taka(myBill.due)}.</b> Pay at the centre: scan the bKash QR code or pay cash.</span>
+        )}
         {joinable && (
           <button className="btn" onClick={() => run(api(`/spots/${joinable.id}/join`, { body: {} }))}>Join this game</button>
         )}
       </section>
 
+      {staff && b.status === 'confirmed' && !b.finished_at && (future || !b.coming) && (
+        <section className="card" aria-label="Call the host">
+          <div className="between">
+            <h2>{b.coming ? "They're coming" : 'Are they coming?'}</h2>
+            {b.coming > 0 && <button className="btn ghost small" onClick={() => run(api(`/manage/bookings/${b.id}/coming`, { method: 'PUT', body: { coming: false } }))}>Undo</button>}
+          </div>
+          {!b.coming && (
+            <>
+              <span className="muted">Call {host.name} about 30 minutes before the game.</span>
+              <div className="row">
+                <a className="btn ghost" href={`tel:${host.phone}`}>Call {host.phone}</a>
+                <a className="btn ghost" style={{ width: 'auto' }} href={`sms:${host.phone}?body=${encodeURIComponent(`Port City Padel: are you coming for your ${clock(b.start_min)} game today? Please reply YES or NO.`)}`}>Text</a>
+              </div>
+              <div className="row">
+                <button className="btn danger" onClick={async () => (await ask(`Cancel ${host.name}'s game because they're not coming? The players are notified and the slot opens for others.`, 'Cancel the slot')) && run(api(`/manage/bookings/${b.id}/cancel`, { body: { reason: 'not_coming' } }))}>Not coming</button>
+                <button className="btn" onClick={() => run(api(`/manage/bookings/${b.id}/coming`, { method: 'PUT', body: { coming: true } }))}>Coming</button>
+              </div>
+            </>
+          )}
+        </section>
+      )}
+
       <section className="card" aria-label="Players and shares">
         <div className="between"><h2>Who pays what</h2><span className="muted small">{b.plays} of {MAX_PLAYERS} playing</span></div>
         {b.players.map((p) => {
-          const canPay = p.user_id === me?.id || (amHost && !p.user_id);
           const gone = p.status !== 'in';
           return (
             <div key={p.id} className="stack" style={{ borderTop: '1px solid var(--line)', paddingTop: 10, opacity: p.status === 'left' ? 0.5 : 1 }}>
@@ -99,24 +127,18 @@ export function BookingBody({ b, me, staff, cashier, reload, settings }: {
                 <Avatar name={p.name} id={p.user_id} photo={p.photo_at} />
                 <span style={{ flex: 1, minWidth: 0 }}>
                   <span style={{ fontWeight: 700, display: 'block', textDecoration: gone ? 'line-through' : undefined }}>{p.name}{p.user_id === me?.id ? ' (you)' : ''}</span>
-                  <span className="muted small">{LEVELS[p.level - 1]} · {p.is_host ? 'Host' : p.user_id ? 'Member' : 'Guest'}{staff && p.phone ? ` · ${p.phone}` : ''}</span>
+                  <span className="muted small">{LEVELS[p.level - 1]} · {p.is_host ? 'Host' : p.user_id ? 'Member' : 'Guest'}{staff && p.phone && <> · <a className="phone" href={`tel:${p.phone}`}>{p.phone}</a></>}</span>
                 </span>
                 <span style={{ textAlign: 'right' }}>
                   <span style={{ fontWeight: 800, display: 'block' }}>{taka(p.due)}</span>
                   {p.status === 'late' ? <span className="badge warn">Dropped late</span>
                     : p.status === 'left' ? <span className="muted small">dropped out</span>
-                    : p.is_host ? <span className="muted small">{b.status === 'held' ? 'deposit in check' : 'deposit paid'}</span>
-                    : p.paid ? <span className="badge lime">Paid</span> : null}
+                    : p.paid ? <span className="badge lime">Paid</span>
+                    : p.is_host && b.deposit > 0 ? <span className="muted small">{b.status === 'held' ? 'deposit in check' : 'deposit paid'}</span> : null}
                 </span>
               </div>
-              {active && (canPay || cashier) && p.due > 0 && p.status !== 'left' && (
-                <div className="between">
-                  <div className="seg" role="group" aria-label={`How ${p.name} pays`}>
-                    <button aria-pressed={p.pay_method === 'bkash'} onClick={() => setMethod(p.id, 'bkash')}>bKash</button>
-                    <button aria-pressed={p.pay_method === 'cash'} onClick={() => setMethod(p.id, 'cash')}>Cash</button>
-                  </div>
-                  {cashier && <button className="btn ghost small" onClick={() => togglePaid(p.id, !p.paid)}>{p.paid ? 'Undo paid' : 'Mark paid'}</button>}
-                </div>
+              {staff && b.finished_at && p.due > 0 && p.status !== 'left' && (
+                <button className="btn ghost small" style={{ alignSelf: 'flex-end' }} onClick={() => togglePaid(p.id, !p.paid)}>{p.paid ? 'Undo paid' : 'Mark paid'}</button>
               )}
             </div>
           );
@@ -131,7 +153,6 @@ export function BookingBody({ b, me, staff, cashier, reload, settings }: {
             {amHost && active && <button className="btn ghost small" onClick={() => run(api(`/bookings/${b.id}/spots/${s.id}`, { method: 'DELETE' }))}>Remove</button>}
           </div>
         ))}
-        {b.bkash_number && !staff && <p className="muted small" style={{ margin: 0 }}>bKash: send your share to <b style={{ color: 'var(--ink)' }}>{b.bkash_number}</b>.</p>}
       </section>
 
       {amHost && active && future && b.plays + b.spots.length < MAX_PLAYERS && (
@@ -155,16 +176,34 @@ export function BookingBody({ b, me, staff, cashier, reload, settings }: {
           {b.extras.map((e) => (
             <div key={e.id} className="between">
               <span>{e.label} <span className="muted small">· {e.payer_ids.length ? b.players.filter((p) => e.payer_ids.includes(p.id)).map((p) => p.name.split(' ')[0]).join(', ') : 'everyone'}</span></span>
-              <span className="row">{taka(e.amount)}{cashier && active && <button className="btn ghost small" onClick={() => run(api(`/manage/extras/${e.id}`, { method: 'DELETE' }))} aria-label={`Remove ${e.label}`}>✕</button>}</span>
+              <span className="row">{taka(e.amount)}{staff && b.status === 'confirmed' && <button className="btn ghost small" onClick={() => run(api(`/manage/extras/${e.id}`, { method: 'DELETE' }))} aria-label={`Remove ${e.label}`}>✕</button>}</span>
             </div>
           ))}
-          <div className="between"><span className="muted">Deposit paid by host{b.credit_used ? ` (${taka(b.credit_used)} from credit)` : ''}</span><span className="muted">{taka(b.deposit)}</span></div>
+          {b.deposit > 0 && <div className="between"><span className="muted">Deposit paid by host{b.credit_used ? ` (${taka(b.credit_used)} from credit)` : ''}</span><span className="muted">{taka(b.deposit)}</span></div>}
           {staff && b.deposit_trx && <div className="between"><span className="muted">bKash TrxID</span><span style={{ fontFamily: 'monospace' }}>{b.deposit_trx}</span></div>}
-          <div className="between total"><span>Total</span><span>{taka(b.court_price - b.discount + b.extras.reduce((a, e) => a + e.amount, 0))}</span></div>
+          <div className="between total"><span>Total</span><span>{taka(total)}</span></div>
         </div>
       </section>
 
-      {cashier && active && settings && <AddExtra b={b} settings={settings} onAdded={reload} />}
+      {staff && b.status === 'confirmed' && (
+        <>
+          {!b.finished_at && b.start_min + b.duration_min + STEP <= OPEN_MINUTES && (
+            <button className="btn ghost" onClick={async () => (await ask(`Extend to ${clock(b.start_min + b.duration_min + STEP)}? The court price goes up for the extra 30 minutes.`, 'Extend 30 minutes')) && run(api(`/manage/bookings/${b.id}/extend`, { body: { duration_min: b.duration_min } }))}>Extend 30 minutes</button>
+          )}
+          {settings && !b.finished_at && <AddExtra b={b} settings={settings} onAdded={reload} />}
+          {!future && !b.finished_at && (
+            <button className="btn" onClick={async () => (await ask(`Finish this slot? The total is ${taka(total)}. Every player gets a notification with their share.`, 'Finish slot')) && run(api(`/manage/bookings/${b.id}/finish`, { body: {} }))}>Finish slot · {taka(total)}</button>
+          )}
+          {b.finished_at && owing > 0 && (
+            <>
+              <button className="btn" onClick={async () => (await ask(`Have you received the remaining ${taka(owing)}? Everyone is marked as paid.`, 'Payment done')) && run(api(`/manage/bookings/${b.id}/paid`, { body: {} }))}>Payment done · {taka(owing)} left</button>
+              <button className="btn ghost" onClick={async () => (await ask('Send the bill again to everyone who has not paid?', 'Send again')) && run(api(`/manage/bookings/${b.id}/finish`, { body: {} }))}>Send the bill again</button>
+            </>
+          )}
+          {b.finished_at && owing === 0 && <p className="badge lime" role="status" style={{ alignSelf: 'center', margin: 0 }}>All paid</p>}
+          {settings && b.finished_at && <AddExtra b={b} settings={settings} onAdded={reload} />}
+        </>
+      )}
       {err && <p className="error" role="alert">{err}</p>}
       {mine && !amHost && active && future && (
         <>
@@ -173,7 +212,7 @@ export function BookingBody({ b, me, staff, cashier, reload, settings }: {
         </>
       )}
       {staff && b.status === 'confirmed' && future && (
-        <button className="btn danger" onClick={async () => (await ask(`Cancel this game for the club? The host gets ${taka(b.deposit)} back as credit and everyone is notified.`, 'Cancel game')) && run(api(`/manage/bookings/${b.id}/cancel`, { body: {} }))}>Cancel game (club needs the court)</button>
+        <button className="btn danger" onClick={async () => (await ask('Cancel this game because the club needs the court? Everyone is notified.', 'Cancel game')) && run(api(`/manage/bookings/${b.id}/cancel`, { body: {} }))}>Cancel game (club needs the court)</button>
       )}
       {amHost && active && future && <button className="btn danger" onClick={cancel}>Cancel booking</button>}
     </>
@@ -194,7 +233,7 @@ function Reschedule({ b, onDone }: { b: Booking; onDone: () => void }) {
   return (
     <section className="card" aria-label="Reschedule">
       <h2>Still {MAX_PLAYERS - b.plays} short?</h2>
-      <span className="muted">Nobody took the open spot. Play with {b.plays}, cancel, or move the game to another {hours(b.duration_min)} slot. Your deposit moves with it.</span>
+      <span className="muted">Nobody took the open spot. Play with {b.plays}, cancel, or move the game to another {hours(b.duration_min)} slot.</span>
       <DayPicker date={date} onPick={setDate} />
       {busy && <SlotGrid date={date} dur={b.duration_min} busy={busy} value={start} onPick={setStart} />}
       {err && <p className="error" role="alert">{err}</p>}
@@ -203,66 +242,64 @@ function Reschedule({ b, onDone }: { b: Booking; onDone: () => void }) {
   );
 }
 
-function AddExtra({ b, settings, onAdded }: { b: Booking; settings: Record<string, string>; onAdded: () => void }) {
-  const [kind, setKind] = useState<'racket' | 'balls' | 'other'>('racket');
-  const [count, setCount] = useState(1);
-  const [label, setLabel] = useState('');
-  const [amount, setAmount] = useState('');
-  const [who, setWho] = useState<'all' | 'pick'>('pick');
-  const [picked, setPicked] = useState<number[]>([]);
-  const [err, setErr] = useState('');
+const ITEMS = { racket: { name: 'Racket', max: 4 }, ball: { name: 'Ball', max: 2 }, other: { name: 'Something else', max: 1 } };
 
-  const unit = kind === 'racket' ? Number(settings.racket_price) : kind === 'balls' ? Number(settings.ball_price) : 0;
-  const total = kind === 'other' ? Number(amount) || 0 : unit * count;
-  const name = kind === 'racket' ? `Racket ×${count}` : kind === 'balls' ? `Balls ×${count}` : label.trim();
+/** Pick the item, check the price (it stays as you last set it), say who pays. */
+function AddExtra({ b, settings, onAdded }: { b: Booking; settings: Record<string, string>; onAdded: () => void }) {
+  const [kind, setKind] = useState<keyof typeof ITEMS>('racket');
+  const usual = (k: string) => (Number(settings[`${k}_price`]) > 0 ? settings[`${k}_price`] : '');
+  const [price, setPrice] = useState(() => usual('racket'));
+  const [qty, setQty] = useState(1);
+  const [label, setLabel] = useState('');
+  const [picked, setPicked] = useState<number[]>([]); // nobody picked = everyone splits it
+  const [err, setErr] = useState('');
+  const players = b.players.filter((p) => p.status !== 'left');
+  const item = ITEMS[kind], total = Number(price) * qty;
 
   async function add() {
     setErr('');
     try {
-      await api(`/manage/bookings/${b.id}/extras`, { body: { label: name, amount: total, payer_ids: who === 'all' ? [] : picked } });
-      setPicked([]); setLabel(''); setAmount(''); setCount(1); onAdded();
+      await api(`/manage/bookings/${b.id}/extras`, { body: { kind, label, price: Number(price), qty, payer_ids: picked } });
+      setPicked([]); setLabel(''); setQty(1); if (kind === 'other') setPrice(''); onAdded();
     } catch (e) { setErr((e as Error).message); }
   }
 
   return (
-    <section className="card" aria-label="Add extra">
-      <h2>Add racket, balls…</h2>
-      <div className="seg" role="group" aria-label="Extra type">
-        {(['racket', 'balls', 'other'] as const).map((k) => (
-          <button key={k} aria-pressed={kind === k} onClick={() => setKind(k)}>{k === 'racket' ? 'Racket' : k === 'balls' ? 'Balls' : 'Other'}</button>
-        ))}
+    <section className="card" aria-label="Add to the bill">
+      <h2>Add to the bill</h2>
+      <div className="row" style={{ alignItems: 'flex-end' }}>
+        <div className="field" style={{ flex: 1 }}>
+          <label htmlFor="xk">Item</label>
+          <select id="xk" className="input" value={kind} onChange={(e) => { const k = e.target.value as typeof kind; setKind(k); setPrice(usual(k)); setQty(1); }}>
+            {Object.entries(ITEMS).map(([k, v]) => <option key={k} value={k}>{v.name}</option>)}
+          </select>
+        </div>
+        <div className="field" style={{ width: 120 }}>
+          <label htmlFor="xp">Price{kind === 'other' ? '' : ' each'} (৳)</label>
+          <input id="xp" className="input" inputMode="numeric" value={price} onChange={(e) => setPrice(e.target.value.replace(/\D/g, '').slice(0, 5))} />
+        </div>
       </div>
       {kind === 'other' ? (
-        <div className="row">
-          <input className="input" placeholder="What" aria-label="What" value={label} onChange={(e) => setLabel(e.target.value)} />
-          <input className="input" placeholder="৳" aria-label="Amount" inputMode="numeric" value={amount} onChange={(e) => setAmount(e.target.value.replace(/\D/g, ''))} style={{ maxWidth: 110 }} />
-        </div>
+        <input className="input" placeholder="What is it?" aria-label="What is it?" maxLength={40} value={label} onChange={(e) => setLabel(e.target.value)} />
       ) : (
-        <div className="between">
-          <span>{taka(unit)} each{kind === 'balls' && unit === 0 ? ' (set the ball price on Prices)' : ''}</span>
-          <div className="row">
-            <button className="btn ghost small" onClick={() => setCount(Math.max(1, count - 1))} aria-label="Fewer">−</button>
-            <b aria-live="polite">{count}</b>
-            <button className="btn ghost small" onClick={() => setCount(count + 1)} aria-label="More">+</button>
+        <>
+          <div className="times" role="group" aria-label="How many">
+            {Array.from({ length: item.max }, (_, i) => i + 1).map((n) => <button key={n} className="chip" aria-pressed={qty === n} onClick={() => setQty(n)}>{n}</button>)}
           </div>
-        </div>
+          <span className="muted small">{price === usual(kind) ? 'This is your usual price. Change it here and it stays changed.' : `From now on, a ${item.name.toLowerCase()} costs ${taka(Number(price))}.`}</span>
+        </>
       )}
       <span style={{ fontWeight: 700, fontSize: 14 }}>Who pays</span>
-      <div className="seg" role="group" aria-label="Who pays">
-        <button aria-pressed={who === 'pick'} onClick={() => setWho('pick')}>Only some</button>
-        <button aria-pressed={who === 'all'} onClick={() => setWho('all')}>Split by everyone</button>
+      <div className="chips" style={{ flexWrap: 'wrap' }}>
+        <button className="chip" aria-pressed={picked.length === 0} onClick={() => setPicked([])}>Everyone</button>
+        {players.map((p) => (
+          <button key={p.id} className="chip" aria-pressed={picked.includes(p.id)}
+            onClick={() => setPicked(picked.includes(p.id) ? picked.filter((x) => x !== p.id) : [...picked, p.id])}>{p.name.split(' ')[0]}</button>
+        ))}
       </div>
-      {who === 'pick' && (
-        <div className="chips">
-          {b.players.map((p) => (
-            <button key={p.id} className="chip" aria-pressed={picked.includes(p.id)}
-              onClick={() => setPicked(picked.includes(p.id) ? picked.filter((x) => x !== p.id) : [...picked, p.id])}>{p.name.split(' ')[0]}</button>
-          ))}
-        </div>
-      )}
       {err && <p className="error" role="alert">{err}</p>}
-      <button className="btn" disabled={!name || total <= 0 || (who === 'pick' && picked.length === 0)} onClick={add}>
-        Add {taka(total)}{who === 'pick' && picked.length > 1 ? `, split by ${picked.length}` : ''}
+      <button className="btn ghost" disabled={total <= 0 || (kind === 'other' && !label.trim())} onClick={add}>
+        Add {taka(total)}{picked.length === 1 ? ` to ${players.find((p) => p.id === picked[0])?.name.split(' ')[0]}` : `, split by ${picked.length || players.length}`}
       </button>
     </section>
   );

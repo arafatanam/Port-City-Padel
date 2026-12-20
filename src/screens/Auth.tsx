@@ -171,9 +171,9 @@ export function Profile({ me, first, onDone, onLogout }: { me: Me; first?: boole
               ? <div className="between"><span>Portal</span><span className="badge blue">{portalName[me.role as Portal]}</span></div>
               : <LevelRow value={level} onChange={(n) => { setLevel(n); put(n); }} label="Your level" />}
             {me.email && <div className="between"><span>Email</span><span className="muted">{me.email}</span></div>}
-            {!staff && <div className="between"><span>Credit</span><span style={{ fontWeight: 800 }}>{taka(me.credit)}</span></div>}
+            {!staff && me.credit > 0 && <div className="between"><span>Credit</span><span style={{ fontWeight: 800 }}>{taka(me.credit)}</span></div>}
           </div>
-          {me.role !== 'club_admin' && <NotificationsCard missing={staff ? 'new deposits to check' : undefined} />}
+          {me.role !== 'club_admin' && <NotificationsCard missing={staff ? 'the reminders to call each host' : undefined} />}
           {permission() === 'granted' && me.role !== 'club_admin' && (
             <button type="button" className="btn ghost" onClick={() => api('/push/test', { body: {} }).then(() => setTest('Sent. It should arrive in a few seconds.'))}>Send a test notification</button>
           )}

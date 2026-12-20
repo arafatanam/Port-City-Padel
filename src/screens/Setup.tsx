@@ -93,11 +93,11 @@ export function NotificationsStep({ manager, onDone }: { manager?: boolean; onDo
       <h1>Turn on notifications</h1>
       <section className="card">
         {manager ? (
-          <span>You get an alert the moment a booking needs its bKash deposit checked. You have 20 minutes before the slot is released.</span>
+          <span>We alert you 30 minutes before each game, so you can call the host and check they're coming.</span>
         ) : (
           <>
             <span>We'll only message you about your games:</span>
-            <span className="muted">• A spot opens at your level<br />• Someone joins or drops out<br />• Your deposit is confirmed<br />• Reminder 2 hours before you play</span>
+            <span className="muted">• A spot opens at your level<br />• Someone joins or drops out<br />• Reminder 2 hours before you play<br />• Your share when the game ends</span>
           </>
         )}
       </section>
