@@ -1,5 +1,6 @@
 // Demo players, games, promo codes and tournaments, so the club can try everything before launch.
 // Added and removed from a staff profile; removed automatically once real player login opens.
+import { plan, pointsForPlace, RANKING_POINTS, sameSides, standings, type Cup, type Entrant, type Match } from '../src/shared/tournament.ts';
 import { OPEN_MINUTES, addDays, courtPrice, startAt, todayPlayDate } from '../src/shared/rules.ts';
 
 type Row = Record<string, any>;
@@ -27,7 +28,9 @@ export async function removeDemo(db: D1Database) {
     `DELETE FROM booking_players WHERE booking_id IN (${DEMO_GAMES})`,
     // A demo player inside someone's real game stays as a guest, so that bill doesn't change.
     `UPDATE booking_players SET guest_name = (SELECT name FROM users WHERE id = user_id), user_id = NULL WHERE user_id IN (${DEMO_USERS})`,
-    `DELETE FROM tournament_matches WHERE a_entry IN (${entries}) OR b_entry IN (${entries})`,
+    // A real tournament that a demo player was in goes back to before the draw.
+    `DELETE FROM tournament_matches WHERE tournament_id IN (SELECT tournament_id FROM tournament_entries WHERE id IN (${entries}))`,
+    `UPDATE tournaments SET started_at = NULL WHERE status != 'finished' AND id IN (SELECT tournament_id FROM tournament_entries WHERE id IN (${entries}))`,
     `DELETE FROM tournament_entries WHERE id IN (${entries})`,
     `DELETE FROM tournament_days WHERE tournament_id IN (${DEMO_CUPS})`,
     'DELETE FROM tournaments WHERE demo = 1',
@@ -43,6 +46,18 @@ function insert(db: D1Database, table: string, rows: Row[], returning = 'rowid')
   const cols = Object.keys(rows[0]);
   return db.prepare(`INSERT INTO ${table} (${cols.join(', ')}) SELECT ${cols.map((c) => `json_extract(value, '$.${c}')`).join(', ')} FROM json_each(?) RETURNING ${returning}`)
     .bind(JSON.stringify(rows)).all<Row>();
+}
+
+/** Writes a draw: only rows that changed, in one statement. */
+export function drawStatements(db: D1Database, tid: number, want: Match[], have: Match[]) {
+  const old = new Map(have.map((m) => [m.key, m]));
+  const changed = want.map((m, pos) => ({ ...m, pos })).filter((m) => { const o = old.get(m.key); return !o || !sameSides(o, m) || o.score !== m.score || o.winner !== m.winner; });
+  const cols = ['key', 'pos', 'label', 'round', 'grp', 'a1', 'a2', 'b1', 'b2', 'score', 'winner'];
+  return [
+    db.prepare('DELETE FROM tournament_matches WHERE tournament_id = ? AND key NOT IN (SELECT value FROM json_each(?))').bind(tid, JSON.stringify(want.map((m) => m.key))),
+    db.prepare(`INSERT INTO tournament_matches (tournament_id, ${cols.join(', ')}) SELECT ?, ${cols.map((c) => `json_extract(value, '$.${c}')`).join(', ')} FROM json_each(?) WHERE true
+      ON CONFLICT (tournament_id, key) DO UPDATE SET ${cols.slice(1).map((c) => `${c} = excluded.${c}`).join(', ')}`).bind(tid, JSON.stringify(changed)),
+  ];
 }
 
 type Game = {
@@ -81,9 +96,12 @@ export async function addDemo(db: D1Database, staffId: number) {
   if (next + 150 <= OPEN_MINUTES) games.push({ day: 0, start: next + 60, dur: 90, host: 3, others: [8], coming: true });
 
   // Tournaments and a maintenance block use the court too. Anything that would land on a real booking is left out.
-  const cups = [
-    { name: 'Demo Cup', days: [6, 7], start: 300, dur: 120 },
-    { name: 'Demo Winter Open', days: [-10], start: 240, dur: 120 },
+  const cups: { name: string; days: number[]; start: number; dur: number; cup: Cup; pairs?: boolean; who: number; play: number; details: string }[] = [
+    { name: 'Demo Americano', days: [1], start: 60, dur: 240, cup: { type: 'americano', scoring: 'p24', games: 7, groups: null, third: 1 }, who: 8, play: 5, details: 'In progress: open it as Club Admin and add scores.' },
+    { name: 'Demo Masters', days: [5, 6], start: 300, dur: 180, cup: { type: 'groups', scoring: '1set', games: null, groups: 2, third: 1 }, pairs: true, who: 8, play: 11, details: 'In progress: after the last group match, the knockout fills itself in.' },
+    { name: 'Demo Cup', days: [7], start: 300, dur: 180, cup: { type: 'knockout', scoring: '3sets', games: null, groups: null, third: 1 }, pairs: true, who: 6, play: 0, details: 'Ready to start: open it as Club Admin and tap Start.' },
+    { name: 'Demo King & Queen', days: [8], start: 300, dur: 120, cup: { type: 'kingqueen', scoring: 'p16', games: null, groups: null, third: 1 }, who: 10, play: 0, details: 'Ready to start: 5 men and 5 women.' },
+    { name: 'Demo Winter Open', days: [-10], start: 240, dur: 180, cup: { type: 'knockout', scoring: '3sets', games: null, groups: null, third: 1 }, pairs: true, who: 8, play: 99, details: 'Finished: see the results and rankings.' },
   ];
   const wanted = [
     ...games.map((g) => ({ g, day: g.day, start: g.start, dur: g.dur, label: null as string | null })),
@@ -124,28 +142,36 @@ export async function addDemo(db: D1Database, staffId: number) {
   await db.prepare(`INSERT OR IGNORE INTO promo_codes (code, kind, value, max_uses, per_player, created_at, demo) VALUES ('DEMO10', 'percent', 10, NULL, 5, ?, 1), ('DEMO500', 'fixed', 500, 20, 1, ?, 1)`).bind(t, t).run();
   await insert(db, 'waitlist', [{ user_id: uid[5], play_date: addDays(today, 1), start_min: 480, duration_min: 90, created_at: t }]);
 
-  const cupIds = (await insert(db, 'tournaments', cups.map((c, i) => ({
-    name: c.name, play_date: addDays(today, c.days[0]), start_min: c.start, duration_min: c.dur, format: 'pairs', min_level: 1, max_level: 4,
-    entry_fee: 1000, max_entries: 8, details: i ? 'Finished: see the results and rankings.' : 'Groups on day one, finals on day two. Trophy for the winners.', status: i ? 'finished' : 'open', created_at: t, demo: 1,
+  const SEX = 'mwmwmwmwmw', live = (c: typeof cups[number]) => c.play > 0, over = (c: typeof cups[number]) => c.play === 99;
+  const cupIds = (await insert(db, 'tournaments', cups.map((c) => ({
+    name: c.name, play_date: addDays(today, c.days[0]), start_min: c.start, duration_min: c.dur, format: c.pairs ? 'pairs' : 'singles', min_level: 1, max_level: 4,
+    entry_fee: 1000, max_entries: c.pairs ? 8 : 12, details: c.details, status: over(c) ? 'finished' : live(c) ? 'closed' : 'open', created_at: t, demo: 1,
+    type: c.cup.type, scoring: c.cup.scoring, games: c.cup.games, groups: c.cup.groups, third: 1, started_at: live(c) ? t : null,
   })), 'id, name')).results;
-  const cupId = (i: number) => cupIds.find((c) => c.name === cups[i].name)!.id as number;
-  const days = cups.flatMap((c, i) => c.days.flatMap((d) => {
+  const cupId = (c: { name: string }) => cupIds.find((x) => x.name === c.name)!.id as number;
+  const days = cups.flatMap((c) => c.days.flatMap((d) => {
     const block = idOf(addDays(today, d), c.start);
-    return block ? [{ tournament_id: cupId(i), play_date: addDays(today, d), block_booking_id: block }] : [];
+    return block ? [{ tournament_id: cupId(c), play_date: addDays(today, d), block_booking_id: block }] : [];
   }));
   if (days.length) await insert(db, 'tournament_days', days);
-  const pair = (cup: number, a: number, b: number, place: number | null, points: number) =>
-    ({ tournament_id: cupId(cup), user_id: uid[a], partner_id: uid[b], paid: cup || a === 2 ? 1 : 0, place, points, created_at: t });
-  const entries = (await insert(db, 'tournament_entries', [
-    pair(0, 2, 9, null, 0), pair(0, 6, 8, null, 0), pair(0, 1, 5, null, 0),
-    pair(1, 8, 6, 1, 100), pair(1, 2, 4, 2, 60), pair(1, 1, 5, 3, 40), pair(1, 3, 7, 4, 20),
-  ], 'id, tournament_id, user_id')).results;
-  const entry = (cup: number, a: number) => entries.find((e) => e.tournament_id === cupId(cup) && e.user_id === uid[a])!.id as number;
-  const match = (cup: number, round: string, a: number, b: number, score = '', won = false) =>
-    ({ tournament_id: cupId(cup), round, a_entry: entry(cup, a), b_entry: entry(cup, b), score, winner: won ? entry(cup, a) : null });
-  await insert(db, 'tournament_matches', [
-    match(0, 'Group stage', 2, 6), match(0, 'Group stage', 6, 1),
-    match(1, 'Semi-final', 8, 1, '6-3, 6-2', true), match(1, 'Semi-final', 2, 3, '6-4, 7-5', true),
-    match(1, 'Third place', 1, 3, '6-2, 6-4', true), match(1, 'Final', 8, 2, '6-4, 3-6, 7-5', true),
-  ]);
+  const GUESTS = ['Tahmid', 'Rumana', 'Shafin', 'Lamia', 'Nabil', 'Orin', 'Fahim', 'Zara'];
+  const made2 = (await insert(db, 'tournament_entries', cups.flatMap((c) => Array.from({ length: c.who }, (_, i) => ({
+    tournament_id: cupId(c), user_id: uid[i], partner_id: null, partner_name: c.pairs ? GUESTS[i] : null, sex: c.cup.type === 'kingqueen' ? SEX[i] : null,
+    paid: live(c) || i % 2 ? 1 : 0, seed: live(c) ? i : null, created_at: t,
+  }))), 'id, tournament_id, user_id')).results;
+  const draws: D1PreparedStatement[] = [];
+  for (const c of cups.filter(live)) {
+    const ps: Entrant[] = made2.filter((e) => e.tournament_id === cupId(c)).sort((a, b) => uid.indexOf(a.user_id) - uid.indexOf(b.user_id)).map((e) => ({ id: e.id, sex: null }));
+    let ms = plan(c.cup, ps, []);
+    for (let n = 0; n < c.play; n++) {
+      const at = ms.findIndex((m) => !m.winner);
+      if (at < 0) break;
+      const a = n % 3 !== 1, [hi, lo] = c.cup.scoring === 'p24' ? [13 + (n % 4), 11 - (n % 4)] : [6, n % 5];
+      const set = a ? `${hi}-${lo}` : `${lo}-${hi}`;
+      ms = plan(c.cup, ps, ms.map((m, i) => (i === at ? { ...m, winner: a ? 'a' : 'b', score: c.cup.scoring === '3sets' ? `${set} ${a ? '7-5' : '5-7'}` : set } : m)));
+    }
+    draws.push(...drawStatements(db, cupId(c), ms, []));
+    if (over(c)) for (const x of standings(c.cup, ps, ms)) draws.push(db.prepare('UPDATE tournament_entries SET place = ?, points = ? WHERE id = ?').bind(x.place, pointsForPlace(x.place, RANKING_POINTS), x.id));
+  }
+  await db.batch(draws);
 }

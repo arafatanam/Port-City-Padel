@@ -5,7 +5,8 @@ import {
   startAt, validSlot, courtPrice, courtDiscount, repriced, deposit, discountFor, shares, cancelGivesCredit, canDropFree, spotsOpen,
   canReschedule, freeStarts, clock, hours, taka, todayPlayDate,
 } from '../src/shared/rules.ts';
-import { DEMO_EMAIL, addDemo, removeDemo } from './demo.ts';
+import { DEMO_EMAIL, addDemo, drawStatements, removeDemo } from './demo.ts';
+import { TYPES, canFinish, cantStart, drawAllowed, finalTable, gamesOptions, groupOptions, plan, pointsForPlace, RANKING_POINTS, readScore, sameSides, scoringsFor, type Cup, type CupType, type Entrant, type Match, type Scoring } from '../src/shared/tournament.ts';
 import { sendPush, pushHostAllowed } from './push.ts';
 
 type Env = {
@@ -747,25 +748,33 @@ app.get('/tournaments', async (c) => {
   return c.json(results.map((t) => ({ ...t, dates: datesOf(t) })));
 });
 
+const cupOf = (t: Row): Cup => ({ type: t.type, scoring: t.scoring, games: t.games, groups: t.groups, third: t.third });
+const cupMatches = async (env: Env, tid: number) =>
+  (await q(env, 'SELECT id, key, label, round, grp, a1, a2, b1, b2, score, winner FROM tournament_matches WHERE tournament_id = ? ORDER BY pos', tid).all<Match & { id: number }>()).results;
+const cupEntrants = async (env: Env, tid: number) =>
+  (await q(env, 'SELECT id, sex FROM tournament_entries WHERE tournament_id = ? ORDER BY COALESCE(seed, 1000), id', tid).all<Entrant>()).results;
+
 app.get('/tournaments/:id', async (c) => {
   const t = await q(c.env, 'SELECT *, (SELECT group_concat(play_date) FROM tournament_days WHERE tournament_id = tournaments.id) AS dates FROM tournaments WHERE id = ?', Number(c.req.param('id'))).first<Row>();
   if (!t) return fail(c, 404, 'Not found.');
   const { results } = await q(c.env,
-    `SELECT e.id, e.user_id, e.partner_id, e.paid, e.place, e.points, u.name, u.level, u.photo_at, COALESCE(pu.name, e.partner_name) AS partner
+    `SELECT e.id, e.user_id, e.partner_id, e.paid, e.place, e.points, e.sex, u.name, u.level, u.photo_at, COALESCE(pu.name, e.partner_name) AS partner
      FROM tournament_entries e JOIN users u ON u.id = e.user_id LEFT JOIN users pu ON pu.id = e.partner_id
-     WHERE e.tournament_id = ? ORDER BY e.place IS NULL, e.place, e.id`, t.id).all();
-  const matches = (await q(c.env, 'SELECT id, round, a_entry, b_entry, score, winner FROM tournament_matches WHERE tournament_id = ? ORDER BY id', t.id).all()).results;
-  return c.json({ ...t, dates: datesOf(t), entries: results, matches });
+     WHERE e.tournament_id = ? ORDER BY COALESCE(e.seed, 1000), e.id`, t.id).all();
+  return c.json({ ...t, dates: datesOf(t), entries: results, matches: await cupMatches(c.env, t.id) });
 });
 
 // Players enter themselves; the Club Admin can enter any player, also after sign-up closes.
 app.post('/tournaments/:id/enter', async (c) => {
-  const { partner_id, partner_name, user_id } = await c.req.json<{ partner_id?: number; partner_name?: string; user_id?: number }>();
+  const { partner_id, partner_name, user_id, sex } = await c.req.json<{ partner_id?: number; partner_name?: string; user_id?: number; sex?: string }>();
   const admin = c.get('user').role === 'club_admin';
   const me = admin ? await q(c.env, `SELECT * FROM users WHERE id = ? AND role = 'player'`, user_id ?? 0).first<User>() : c.get('user');
   if (!me || !me.name || me.role !== 'player') return fail(c, 400, admin ? 'Pick a player.' : 'Finish your profile first.');
   const t = await q(c.env, 'SELECT * FROM tournaments WHERE id = ?', Number(c.req.param('id'))).first<Row>();
   if (!t || !(t.status === 'open' || (admin && t.status === 'closed'))) return fail(c, 400, 'Sign-up is closed.');
+  if (t.started_at) return fail(c, 400, 'The tournament has started.');
+  const mixed = TYPES[t.type as CupType].mixed;
+  if (mixed && sex !== 'm' && sex !== 'w') return fail(c, 400, 'Choose man or woman.');
   if (me.level < t.min_level || me.level > t.max_level) return fail(c, 403, admin ? `${me.name} is not at this tournament's level.` : 'This tournament is not for your level.');
   let pid: number | null = null, pname: string | null = null;
   if (t.format === 'pairs') {
@@ -784,15 +793,15 @@ app.post('/tournaments/:id/enter', async (c) => {
     t.id, me.id, pid ?? -1, me.id, pid ?? -1).first();
   if (taken) return fail(c, 400, admin ? 'One of them is already signed up.' : 'You or your partner are already signed up.');
   const r = await q(c.env,
-    `INSERT INTO tournament_entries (tournament_id, user_id, partner_id, partner_name, created_at)
-     SELECT ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM tournament_entries WHERE tournament_id = ?) < ? RETURNING id`,
-    t.id, me.id, pid, pname, now(), t.id, t.max_entries).first();
+    `INSERT INTO tournament_entries (tournament_id, user_id, partner_id, partner_name, sex, created_at)
+     SELECT ?, ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM tournament_entries WHERE tournament_id = ?) < ? RETURNING id`,
+    t.id, me.id, pid, pname, mixed ? sex : null, now(), t.id, t.max_entries).first();
   if (!r) return fail(c, 409, 'Sorry, the tournament is full.');
   return c.json({ ok: true });
 });
 
 const removeEntry = (env: Env, id: number) => env.DB.batch([
-  q(env, 'DELETE FROM tournament_matches WHERE a_entry = ? OR b_entry = ?', id, id),
+  q(env, 'DELETE FROM tournament_matches WHERE ? IN (a1, a2, b1, b2)', id),
   q(env, 'DELETE FROM tournament_entries WHERE id = ?', id),
 ]);
 
@@ -1127,7 +1136,7 @@ app.put('/manage/promos/:code', async (c) => {
   return c.json({ ok: true });
 });
 
-type TournamentIn = { name: string; format: string; minL: number; maxL: number; fee: number; maxE: number; details: string; dates: string[]; start_min: number; duration_min: number };
+type TournamentIn = { name: string; type: CupType; scoring: Scoring; format: string; minL: number; maxL: number; fee: number; maxE: number; details: string; dates: string[]; start_min: number; duration_min: number };
 
 function readTournament(b: Row): TournamentIn | string {
   const name = String(b.name ?? '').trim();
@@ -1135,9 +1144,14 @@ function readTournament(b: Row): TournamentIn | string {
   const dates = [...new Set(Array.isArray(b.dates) ? b.dates : [])].sort();
   if (name.length < 3 || name.length > 60) return 'Give it a name.';
   if (!dates.length || dates.length > 14 || !dates.every(isDate) || !validSlot(b.start_min, b.duration_min)) return 'Pick 1 to 14 days and a time.';
-  if (!['pairs', 'singles'].includes(b.format) || !levelOk(minL) || !levelOk(maxL) || minL > maxL) return 'Check the format and levels.';
-  if (!Number.isInteger(fee) || fee < 0 || !Number.isInteger(maxE) || maxE < 2 || maxE > 64) return 'Check the fee and number of entries.';
-  return { name, format: b.format, minL, maxL, fee, maxE, details: String(b.details ?? '').slice(0, 2000), dates: dates as string[], start_min: b.start_min, duration_min: b.duration_min };
+  const info = Object.hasOwn(TYPES, String(b.type)) ? TYPES[b.type as CupType] : null;
+  if (!info) return 'Pick the type of tournament.';
+  if (!scoringsFor(b.type).includes(b.scoring)) return 'Pick how matches are scored.';
+  const format = info.solo ? 'singles' : b.format;
+  if (!['pairs', 'singles'].includes(format) || !levelOk(minL) || !levelOk(maxL) || minL > maxL) return 'Check the format and levels.';
+  if (!Number.isInteger(fee) || fee < 0) return 'Check the entry fee.';
+  if (!Number.isInteger(maxE) || maxE < info.min || maxE > info.max) return `${info.name} works with ${info.min} to ${info.max} ${format === 'pairs' ? 'pairs' : 'players'}.`;
+  return { name, type: b.type, scoring: b.scoring, format, minL, maxL, fee, maxE, details: String(b.details ?? '').slice(0, 2000), dates: dates as string[], start_min: b.start_min, duration_min: b.duration_min };
 }
 
 const unblock = async (env: Env, ids: number[]) => {
@@ -1166,14 +1180,14 @@ app.post('/admin/tournaments', async (c) => {
   const days = await blockDays(c.env, c.get('user').id, t, t.dates);
   if (typeof days === 'string') return fail(c, 409, takenDay(days));
   const r = await q(c.env,
-    `INSERT INTO tournaments (name, play_date, start_min, duration_min, format, min_level, max_level, entry_fee, max_entries, details, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
-    t.name, t.dates[0], t.start_min, t.duration_min, t.format, t.minL, t.maxL, t.fee, t.maxE, t.details, now()).first<{ id: number }>();
+    `INSERT INTO tournaments (name, type, scoring, play_date, start_min, duration_min, format, min_level, max_level, entry_fee, max_entries, details, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+    t.name, t.type, t.scoring, t.dates[0], t.start_min, t.duration_min, t.format, t.minL, t.maxL, t.fee, t.maxE, t.details, now()).first<{ id: number }>();
   await c.env.DB.batch(days.map((d) => addDay(c.env, r!.id, d)));
   later(c, (async () => {
     const { results } = await q(c.env, `SELECT email FROM users WHERE role = 'player' AND level BETWEEN ? AND ? AND name != ''`, t.minL, t.maxL).all<Row>();
     await notify(c.env, results.map((u) => u.email), `New tournament: ${t.name}`,
-      `${t.name}: ${daysText(t)}, for ${LEVELS[t.minL - 1]}${t.minL === t.maxL ? '' : ` to ${LEVELS[t.maxL - 1]}`} players${t.fee ? `, entry ${taka(t.fee)}` : ''}. Tap to sign up.`, '/#/events');
+      `${t.name}${t.type === 'custom' ? '' : ` (${TYPES[t.type].name})`}: ${daysText(t)}, for ${LEVELS[t.minL - 1]}${t.minL === t.maxL ? '' : ` to ${LEVELS[t.maxL - 1]}`} players${t.fee ? `, entry ${taka(t.fee)}` : ''}. Tap to sign up.`, '/#/events');
   })());
   return c.json({ id: r!.id });
 });
@@ -1187,6 +1201,8 @@ app.put('/admin/tournaments/:id/details', async (c) => {
   if (!old) return fail(c, 400, "This tournament can't be changed any more.");
   const count = await q(c.env, 'SELECT COUNT(*) AS n FROM tournament_entries WHERE tournament_id = ?', tid).first<{ n: number }>();
   if (count!.n && t.format !== old.format) return fail(c, 400, "Pairs or singles can't change after someone has signed up.");
+  if (old.started_at && (t.type !== old.type || t.scoring !== old.scoring)) return fail(c, 400, "The type and scoring can't change after the start. Undo the start first.");
+  if (t.maxE < count!.n) return fail(c, 400, `${count!.n} have already signed up.`);
   const oldDays = (await q(c.env, 'SELECT play_date, block_booking_id FROM tournament_days WHERE tournament_id = ?', tid).all<Row>()).results;
   const sameTime = old.start_min === t.start_min && old.duration_min === t.duration_min;
   const gone = oldDays.filter((d) => !sameTime || !t.dates.includes(d.play_date));
@@ -1201,8 +1217,8 @@ app.put('/admin/tournaments/:id/details', async (c) => {
   await c.env.DB.batch([
     ...gone.map((d) => q(c.env, 'DELETE FROM tournament_days WHERE tournament_id = ? AND play_date = ?', tid, d.play_date)),
     ...days.map((d) => addDay(c.env, tid, d)),
-    q(c.env, `UPDATE tournaments SET name = ?, play_date = ?, start_min = ?, duration_min = ?, format = ?, min_level = ?, max_level = ?, entry_fee = ?, max_entries = ?, details = ? WHERE id = ?`,
-      t.name, t.dates[0], t.start_min, t.duration_min, t.format, t.minL, t.maxL, t.fee, t.maxE, t.details, tid),
+    q(c.env, `UPDATE tournaments SET name = ?, type = ?, scoring = ?, play_date = ?, start_min = ?, duration_min = ?, format = ?, min_level = ?, max_level = ?, entry_fee = ?, max_entries = ?, details = ? WHERE id = ?`,
+      t.name, t.type, t.scoring, t.dates[0], t.start_min, t.duration_min, t.format, t.minL, t.maxL, t.fee, t.maxE, t.details, tid),
     q(c.env, `UPDATE bookings SET label = ? WHERE id IN (SELECT block_booking_id FROM tournament_days WHERE tournament_id = ?)`, `Tournament: ${t.name}`, tid),
   ]);
   if (gone.length || days.length) later(c, (async () => {
@@ -1215,8 +1231,25 @@ app.put('/admin/tournaments/:id/details', async (c) => {
 app.put('/admin/tournaments/:id', async (c) => {
   const { status } = await c.req.json<{ status: string }>();
   if (!['open', 'closed', 'finished', 'cancelled'].includes(status)) return fail(c, 400, 'Bad status.');
-  const t = await q(c.env, `UPDATE tournaments SET status = ? WHERE id = ? AND status != 'cancelled' RETURNING *`, status, Number(c.req.param('id'))).first<Row>();
+  const t = await q(c.env, `SELECT * FROM tournaments WHERE id = ? AND status != 'cancelled'`, Number(c.req.param('id'))).first<Row>();
   if (!t) return fail(c, 404, 'Not found.');
+  if (status === 'open' && t.started_at) return fail(c, 400, 'The tournament has started.');
+  const cup = cupOf(t), have = await cupMatches(c.env, t.id), players = await cupEntrants(c.env, t.id);
+  const set = q(c.env, 'UPDATE tournaments SET status = ? WHERE id = ?', status, t.id);
+  const played = have.filter((m) => m.winner);
+  // Your own format without any scores: places and points are typed in by hand, so leave them alone.
+  if (status === 'finished' && t.status !== 'finished' && (t.type !== 'custom' || played.length)) {
+    if (!canFinish(cup, have)) return fail(c, 400, 'There are still matches to play.');
+    const result = finalTable(cup, players, have).map((x) => ({ id: x.id, place: x.place, points: pointsForPlace(x.place, RANKING_POINTS) }));
+    await c.env.DB.batch([
+      set,
+      q(c.env, `UPDATE tournament_entries SET place = json_extract(j.value, '$.place'), points = json_extract(j.value, '$.points')
+        FROM json_each(?) j WHERE tournament_entries.id = json_extract(j.value, '$.id')`, JSON.stringify(result)),
+    ]);
+    later(c, (async () => notify(c.env, await entrants(c.env, t.id), `${t.name}: the results are in`, `${t.name} is finished. See the final places and your ranking points.`, '/#/events'))());
+  } else if (t.status === 'finished' && status === 'closed' && (t.type !== 'custom' || played.length)) {
+    await c.env.DB.batch([set, q(c.env, 'UPDATE tournament_entries SET place = NULL, points = 0 WHERE tournament_id = ?', t.id)]);
+  } else await set.run();
   if (status === 'cancelled') {
     const days = (await q(c.env, 'SELECT play_date, block_booking_id FROM tournament_days WHERE tournament_id = ?', t.id).all<Row>()).results;
     await unblock(c.env, days.map((d) => d.block_booking_id));
@@ -1228,45 +1261,107 @@ app.put('/admin/tournaments/:id', async (c) => {
   return c.json({ ok: true });
 });
 
+// Makes the draw. From here the app decides who plays whom.
+app.post('/admin/tournaments/:id/start', async (c) => {
+  const tid = Number(c.req.param('id'));
+  const { games, groups, third, order } = await c.req.json<{ games?: number; groups?: number; third?: boolean; order?: 'level' | 'random' }>();
+  const t = await q(c.env, `SELECT * FROM tournaments WHERE id = ? AND status IN ('open', 'closed') AND started_at IS NULL AND type != 'custom'`, tid).first<Row>();
+  if (!t) return fail(c, 400, 'This tournament has already started.');
+  const list = (await q(c.env, `SELECT e.id, e.sex, u.level + COALESCE(pu.level, u.level) AS strength FROM tournament_entries e
+    JOIN users u ON u.id = e.user_id LEFT JOIN users pu ON pu.id = e.partner_id WHERE e.tournament_id = ?`, tid).all<Entrant & { strength: number }>()).results;
+  const rnd = new Map(list.map((e) => [e.id, crypto.getRandomValues(new Uint32Array(1))[0]]));
+  list.sort((a, b) => (order === 'level' ? b.strength - a.strength : 0) || rnd.get(a.id)! - rnd.get(b.id)!);
+  const cup: Cup = { ...cupOf(t), games: null, groups: null, third: third === false ? 0 : 1 };
+  const no = cantStart(cup, list);
+  if (no) return fail(c, 400, no);
+  if (t.type === 'americano' || t.type === 'mixed') {
+    if (!gamesOptions(t.type, list.length).includes(games!)) return fail(c, 400, 'Pick how many games each.');
+    cup.games = games!;
+  }
+  if (t.type === 'groups') {
+    if (!groupOptions(list.length).includes(groups!)) return fail(c, 400, 'Pick how many groups.');
+    cup.groups = groups!;
+  }
+  await c.env.DB.batch([
+    q(c.env, `UPDATE tournaments SET started_at = ?, status = 'closed', games = ?, groups = ?, third = ? WHERE id = ?`, now(), cup.games, cup.groups, cup.third, tid),
+    q(c.env, 'UPDATE tournament_entries SET seed = (SELECT j.key FROM json_each(?) j WHERE j.value = tournament_entries.id) WHERE tournament_id = ?', JSON.stringify(list.map((e) => e.id)), tid),
+    ...drawStatements(c.env.DB, tid, plan(cup, list, []), []),
+  ]);
+  later(c, (async () => notify(c.env, await entrants(c.env, tid), `${t.name}: the draw is ready`, `See who you play in ${t.name}.`, '/#/events'))());
+  return c.json({ ok: true });
+});
+
+app.delete('/admin/tournaments/:id/start', async (c) => {
+  const t = await q(c.env, `SELECT id FROM tournaments WHERE id = ? AND status = 'closed' AND started_at IS NOT NULL`, Number(c.req.param('id'))).first<Row>();
+  if (!t) return fail(c, 400, "This tournament hasn't started.");
+  await c.env.DB.batch([
+    q(c.env, 'DELETE FROM tournament_matches WHERE tournament_id = ?', t.id),
+    q(c.env, 'UPDATE tournament_entries SET seed = NULL WHERE tournament_id = ?', t.id),
+    q(c.env, 'UPDATE tournaments SET started_at = NULL WHERE id = ?', t.id),
+  ]);
+  return c.json({ ok: true });
+});
+
+// Only for "your own format": every other type makes its own matches.
 app.post('/admin/tournaments/:id/matches', async (c) => {
   const tid = Number(c.req.param('id'));
-  const { round, a_entry, b_entry } = await c.req.json<Row>();
-  const name = String(round ?? '').trim();
-  if (name.length > 30 || a_entry === b_entry) return fail(c, 400, 'Pick two different sides.');
+  const { label, a, b } = await c.req.json<Row>();
+  const name = String(label ?? '').trim();
+  if (name.length > 30 || a === b) return fail(c, 400, 'Pick two different sides.');
   const r = await q(c.env,
-    `INSERT INTO tournament_matches (tournament_id, round, a_entry, b_entry) SELECT ?, ?, ?, ?
-     WHERE (SELECT COUNT(*) FROM tournament_entries WHERE tournament_id = ? AND id IN (?, ?)) = 2`,
-    tid, name, Number(a_entry), Number(b_entry), tid, Number(a_entry), Number(b_entry)).run();
+    `INSERT INTO tournament_matches (tournament_id, key, pos, label, a1, b1)
+     SELECT ?1, 'c' || n, n, ?2, ?3, ?4 FROM (SELECT COALESCE(MAX(pos), 0) + 1 AS n FROM tournament_matches WHERE tournament_id = ?1)
+     WHERE (SELECT COUNT(*) FROM tournament_entries WHERE tournament_id = ?1 AND id IN (?3, ?4)) = 2
+       AND EXISTS (SELECT 1 FROM tournaments WHERE id = ?1 AND type = 'custom' AND status IN ('open', 'closed'))`,
+    tid, name, Number(a), Number(b)).run();
   if (!r.meta.changes) return fail(c, 400, 'Pick two entries from this tournament.');
   return c.json({ ok: true });
 });
 
+// Save a score, a walkover, or clear it. The next matches follow from it.
 app.put('/admin/matches/:id', async (c) => {
-  const { score, winner } = await c.req.json<{ score: string; winner: number | null }>();
-  const sc = String(score ?? '').trim();
-  if (sc.length > 40) return fail(c, 400, 'Keep the score short, like 6-4, 6-3.');
-  const r = await q(c.env, 'UPDATE tournament_matches SET score = ?, winner = ? WHERE id = ? AND (? IS NULL OR ? IN (a_entry, b_entry))',
-    sc, winner ?? null, Number(c.req.param('id')), winner ?? null, winner ?? null).run();
-  if (!r.meta.changes) return fail(c, 400, 'Check the winner.');
+  const { sets, walkover, force } = await c.req.json<{ sets?: [number, number][]; walkover?: 'a' | 'b'; force?: boolean }>();
+  const m = await q(c.env, 'SELECT tournament_id, key FROM tournament_matches WHERE id = ?', Number(c.req.param('id'))).first<Row>();
+  const t = m && await q(c.env, `SELECT * FROM tournaments WHERE id = ? AND status IN ('open', 'closed')`, m.tournament_id).first<Row>();
+  if (!m || !t) return fail(c, 400, 'This tournament is finished. Undo that first to change a score.');
+  const cup = cupOf(t), have = await cupMatches(c.env, t.id), players = await cupEntrants(c.env, t.id);
+  const old = have.find((x) => x.key === m.key)!;
+  if (!old.a1 || !old.b1) return fail(c, 400, "It isn't known yet who plays this match.");
+  let score = '', winner: Match['winner'] = null;
+  if (walkover === 'a' || walkover === 'b') winner = walkover;
+  else if (sets) {
+    if (!Array.isArray(sets) || !sets.length || sets.length > 3) return fail(c, 400, 'Enter the score.');
+    const read = readScore(cup.scoring, sets, drawAllowed(cup.type, m.key));
+    if (typeof read === 'string') return fail(c, 400, read);
+    ({ score, winner } = read);
+  }
+  const next = have.map((x) => (x.key === m.key ? { ...x, score, winner } : x));
+  const want = plan(cup, players, next);
+  const lost = next.filter((x) => x.winner && !want.some((w) => w.key === x.key && sameSides(w, x))).length;
+  if (lost && !force) return fail(c, 409, `This changes who plays next. ${lost} later score${lost > 1 ? 's' : ''} will be cleared.`);
+  await c.env.DB.batch(drawStatements(c.env.DB, t.id, want, have));
   return c.json({ ok: true });
 });
 
 app.delete('/admin/matches/:id', async (c) => {
-  await q(c.env, 'DELETE FROM tournament_matches WHERE id = ?', Number(c.req.param('id'))).run();
+  await q(c.env, `DELETE FROM tournament_matches WHERE id = ? AND tournament_id IN (SELECT id FROM tournaments WHERE type = 'custom' AND status != 'finished')`, Number(c.req.param('id'))).run();
   return c.json({ ok: true });
 });
 
 app.put('/admin/entries/:id', async (c) => {
-  const { paid, place, points } = await c.req.json<{ paid?: boolean; place?: number | null; points?: number }>();
+  const { paid, place, points, sex } = await c.req.json<{ paid?: boolean; place?: number | null; points?: number; sex?: string }>();
+  if (sex !== undefined && sex !== 'm' && sex !== 'w') return fail(c, 400, 'Choose man or woman.');
   if (place != null && (!Number.isInteger(place) || place < 1 || place > 64)) return fail(c, 400, 'Bad place.');
   if (points !== undefined && (!Number.isInteger(points) || points < 0 || points > 10_000)) return fail(c, 400, 'Bad points.');
   await q(c.env,
-    `UPDATE tournament_entries SET paid = COALESCE(?, paid), place = CASE WHEN ? THEN ? ELSE place END, points = COALESCE(?, points) WHERE id = ?`,
-    paid === undefined ? null : paid ? 1 : 0, place !== undefined ? 1 : 0, place ?? null, points ?? null, Number(c.req.param('id'))).run();
+    `UPDATE tournament_entries SET paid = COALESCE(?, paid), place = CASE WHEN ? THEN ? ELSE place END, points = COALESCE(?, points), sex = COALESCE(?, sex) WHERE id = ?`,
+    paid === undefined ? null : paid ? 1 : 0, place !== undefined ? 1 : 0, place ?? null, points ?? null, sex ?? null, Number(c.req.param('id'))).run();
   return c.json({ ok: true });
 });
 
 app.delete('/admin/entries/:id', async (c) => {
+  const on = await q(c.env, `SELECT 1 FROM tournament_entries e JOIN tournaments t ON t.id = e.tournament_id WHERE e.id = ? AND t.started_at IS NOT NULL`, Number(c.req.param('id'))).first();
+  if (on) return fail(c, 400, 'The tournament has started. Give their opponents a walkover, or undo the start.');
   await removeEntry(c.env, Number(c.req.param('id')));
   return c.json({ ok: true });
 });

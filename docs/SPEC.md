@@ -66,10 +66,14 @@ Levels: **Beginner → Intermediate → Advanced → Pro**. Player picks their o
 - The Court Manager can block any date (maintenance, events), from 1 hour to all day. A game in the way must be cancelled first; its players are notified.
 
 ## Tournaments (Club Admin)
-- Create: one or more days at the same hours (Thu and Fri, 5–7 PM), levels, entry fee, pairs or singles, max entries, details. The court is blocked automatically on every day, and players at those levels are notified.
-- Everything can be edited until it's finished. Moving days frees the old ones, blocks the new ones and notifies entrants.
-- Players sign up (pairs: partner from members or by name) and can withdraw while sign-up is open. The Club Admin can also add entries.
-- The Club Admin adds matches with scores and winners (players see them), then gives each entry a place and points. Both partners get the points.
+- Create in three steps: type; details (name, pairs or singles, scoring, levels, entry fee, size); days and time. The court is blocked on every day and players at those levels are notified.
+- Types: Americano, Mexicano, Mixed Americano, King of the Court, King & Queen of the Court, Beat the Box, Knockout, Round Robin, Groups + Knockout, and "Your own format" (matches added by hand). Rules live in `src/shared/tournament.ts`.
+- Scoring: 1 set or best of 3; or 16, 21, 24 or 32 points shared between both sides (the only choice for the Americano family, King and Box types).
+- Players sign up (pairs: partner from members or by name; mixed types: man or woman) and can withdraw while sign-up is open. The Club Admin can also add entries.
+- **Start** closes sign-up and makes the draw (by level or random) and shows how long it takes on one court. From then on every saved score fills in the next matches, tables and bracket. Walkovers are possible. Undo start deletes the scores.
+- Changing an old score that changes who plays next asks first, then clears the later scores it affects. In Mexicano and Beat the Box a round that has begun is never redrawn.
+- **Finish** gives final places and ranking points by itself: 100, 60, 40, 20, then 10 for everyone else. Places and points can still be changed by hand, and the tournament can be opened again.
+- Players see matches, table, bracket, when they play next and results; it refreshes every 20 seconds while playing.
 - Rankings: total points per player, grouped by level.
 
 ## Opening screen
@@ -98,7 +102,7 @@ Levels: **Beginner → Intermediate → Advanced → Pro**. Player picks their o
 - Domain bought on Cloudflare.
 
 ## Demo data
-- Test mode only: staff Profile → **Add demo data** (10 players, games around the current time, bills, promo codes, two tournaments). Removed in one tap, and automatically when real player login opens.
+- Test mode only: staff Profile → **Add demo data** (10 players, games around the current time, bills, promo codes, five tournaments: two running, two ready to start, one finished). Removed in one tap, and automatically when real player login opens.
 
 ## Not in scope
-- Change logs, player-entered match results, "book again next week", automatic tournament brackets, paying inside the app, SMS from the app.
+- Change logs, player-entered match results, "book again next week", paying inside the app, SMS from the app.
