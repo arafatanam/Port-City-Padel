@@ -96,6 +96,18 @@ export function discountFor(price: number, promo: { kind: 'percent' | 'fixed'; v
   return Math.max(0, Math.min(price, off));
 }
 
+type Off = { kind: 'percent' | 'fixed'; value: number } | null;
+/** Promo code first, then the Court Manager's own discount on what's left. Both are off the court price. */
+export function courtDiscount(price: number, promo: Off, club: Off): { discount: number; club: number } {
+  const byPromo = discountFor(price, promo), byClub = discountFor(price - byPromo, club);
+  return { discount: byPromo + byClub, club: byClub };
+}
+
+/** Price after changing a booked game's length. Keeps the rate it was booked at, even if prices changed since. */
+export function repriced(price: number, from: number, to: number, hourlyRate: number): number {
+  return courtPrice(from, hourlyRate) === price ? courtPrice(to, hourlyRate) : Math.round((price * to) / from);
+}
+
 /** Split `amount` across `ids` in whole taka; leftover taka go to the first ids. */
 export function splitEven(amount: number, ids: number[]): Map<number, number> {
   const out = new Map<number, number>();

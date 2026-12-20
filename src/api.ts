@@ -65,6 +65,7 @@ export type Booking = {
   id: number; host_id: number; play_date: string; start_min: number; duration_min: number; start_at: number;
   status: 'held' | 'confirmed' | 'cancelled' | 'expired'; court_price: number; discount: number; deposit: number;
   credit_used: number; deposit_trx: string | null; held_until: number | null;
+  club_discount: number; off_kind: 'percent' | 'fixed' | null; off_value: number | null;
   coming: number; finished_at: number | null;
   kind: 'game' | 'block'; label: string | null; plays: number;
   spots: { id: number; min_level: number; replaces_player_id: number | null }[];

@@ -172,7 +172,8 @@ export function BookingBody({ b, me, staff, reload, settings }: {
         <h2>Bill</h2>
         <div className="lines">
           <div className="between"><span>Court · {hours(b.duration_min)}</span><span>{taka(b.court_price)}</span></div>
-          {b.discount > 0 && <div className="between"><span>Promo</span><span>−{taka(b.discount)}</span></div>}
+          {b.discount > b.club_discount && <div className="between"><span>Promo</span><span>−{taka(b.discount - b.club_discount)}</span></div>}
+          {b.club_discount > 0 && <div className="between"><span>Discount{b.off_kind === 'percent' ? ` ${b.off_value}%` : ''}</span><span>−{taka(b.club_discount)}</span></div>}
           {b.extras.map((e) => (
             <div key={e.id} className="between">
               <span>{e.label} <span className="muted small">· {e.payer_ids.length ? b.players.filter((p) => e.payer_ids.includes(p.id)).map((p) => p.name.split(' ')[0]).join(', ') : 'everyone'}</span></span>
@@ -187,9 +188,7 @@ export function BookingBody({ b, me, staff, reload, settings }: {
 
       {staff && b.status === 'confirmed' && (
         <>
-          {!b.finished_at && b.start_min + b.duration_min + STEP <= OPEN_MINUTES && (
-            <button className="btn ghost" onClick={async () => (await ask(`Extend to ${clock(b.start_min + b.duration_min + STEP)}? The court price goes up for the extra 30 minutes.`, 'Extend 30 minutes')) && run(api(`/manage/bookings/${b.id}/extend`, { body: { duration_min: b.duration_min } }))}>Extend 30 minutes</button>
-          )}
+          {!b.players.some((p) => p.paid && p.due > 0) && <BillAdjust b={b} reload={reload} />}
           {settings && !b.finished_at && <AddExtra b={b} settings={settings} onAdded={reload} />}
           {!future && !b.finished_at && (
             <button className="btn" onClick={async () => (await ask(`Finish this slot? The total is ${taka(total)}. Every player gets a notification with their share.`, 'Finish slot')) && run(api(`/manage/bookings/${b.id}/finish`, { body: {} }))}>Finish slot · {taka(total)}</button>
@@ -238,6 +237,52 @@ function Reschedule({ b, onDone }: { b: Booking; onDone: () => void }) {
       {busy && <SlotGrid date={date} dur={b.duration_min} busy={busy} value={start} onPick={setStart} />}
       {err && <p className="error" role="alert">{err}</p>}
       <button className="btn" disabled={start === null} onClick={save}>{start === null ? 'Pick a new time' : `Move to ${dayLabel(date)} · ${clock(start)}`}</button>
+    </section>
+  );
+}
+
+/** How long they really played, and an on-the-spot discount. Changes save at once. */
+function BillAdjust({ b, reload }: { b: Booking; reload: () => void }) {
+  const [kind, setKind] = useState<'percent' | 'fixed'>('percent');
+  const [value, setValue] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const off = b.off_kind ? { kind: b.off_kind, value: b.off_value! } : null;
+  async function save(to: number, next: typeof off) {
+    setBusy(true); setErr('');
+    try { await api(`/manage/bookings/${b.id}/bill`, { method: 'PUT', body: { from: b.duration_min, to, off: next } }); setValue(''); }
+    catch (e) { setErr((e as Error).message); }
+    reload(); setBusy(false);
+  }
+  return (
+    <section className="card" aria-label="Time and discount">
+      <div className="between">
+        <span><b>Time played</b><br /><span className="muted small">until {clock(b.start_min + b.duration_min)}</span></span>
+        <div className="row">
+          <button className="btn ghost small" aria-label="30 minutes less" disabled={busy || b.duration_min <= STEP} onClick={() => save(b.duration_min - STEP, off)}>−</button>
+          <b aria-live="polite" style={{ minWidth: 44, textAlign: 'center' }}>{hours(b.duration_min)}</b>
+          <button className="btn ghost small" aria-label="30 minutes more" disabled={busy || b.start_min + b.duration_min + STEP > OPEN_MINUTES} onClick={() => save(b.duration_min + STEP, off)}>+</button>
+        </div>
+      </div>
+      {off ? (
+        <div className="between">
+          <span><b>Discount</b><br /><span className="muted small">{off.kind === 'percent' ? `${off.value}% off the court` : 'off the court'} · −{taka(b.club_discount)}</span></span>
+          <button className="btn ghost small" disabled={busy} onClick={() => save(b.duration_min, null)}>Remove</button>
+        </div>
+      ) : (
+        <div className="field">
+          <label htmlFor="bd">Discount on the court</label>
+          <div className="row">
+            <input id="bd" className="input" style={{ flex: 1, minWidth: 0 }} inputMode="numeric" placeholder={kind === 'percent' ? '10' : '500'} value={value} onChange={(e) => setValue(e.target.value.replace(/\D/g, '').slice(0, 5))} />
+            <div className="seg" role="group" aria-label="Discount type">
+              <button aria-pressed={kind === 'percent'} onClick={() => setKind('percent')}>%</button>
+              <button aria-pressed={kind === 'fixed'} onClick={() => setKind('fixed')}>৳</button>
+            </div>
+            <button className="btn small" disabled={busy || !Number(value) || (kind === 'percent' && Number(value) > 100)} onClick={() => save(b.duration_min, { kind, value: Number(value) })}>Apply</button>
+          </div>
+        </div>
+      )}
+      {err && <p className="error" role="alert">{err}</p>}
     </section>
   );
 }

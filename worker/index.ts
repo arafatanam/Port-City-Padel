@@ -2,9 +2,10 @@ import { Hono, type Context } from 'hono';
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import {
   LEVELS, MAX_PLAYERS, HOLD_MINUTES, SPOT_CLOSE_MINUTES, REMINDER_MINUTES, CALL_MINUTES, OPEN_MINUTES, STEP, BOOK_AHEAD_DAYS, MAX_UPCOMING,
-  startAt, validSlot, courtPrice, deposit, discountFor, shares, cancelGivesCredit, canDropFree, spotsOpen,
+  startAt, validSlot, courtPrice, courtDiscount, repriced, deposit, discountFor, shares, cancelGivesCredit, canDropFree, spotsOpen,
   canReschedule, freeStarts, clock, hours, taka, todayPlayDate,
 } from '../src/shared/rules.ts';
+import { DEMO_EMAIL, addDemo, removeDemo } from './demo.ts';
 import { sendPush, pushHostAllowed } from './push.ts';
 
 type Env = {
@@ -46,7 +47,7 @@ function fail(c: C, status: 400 | 401 | 403 | 404 | 409 | 429, error: string) {
 
 async function sendEmail(env: Env, to: string[], subject: string, text: string) {
   const body = env.APP_URL ? `${text}\n\nOpen the app: ${env.APP_URL}` : text;
-  for (const addr of [...new Set(to.filter((e) => e && !e.endsWith(STAFF_EMAIL)))]) {
+  for (const addr of [...new Set(to.filter((e) => e && !e.endsWith(STAFF_EMAIL) && !e.endsWith(DEMO_EMAIL)))]) {
     if (env.EMAIL && env.DEV_LOG_CODES !== '1') {
       await env.EMAIL.send({ to: addr, from: env.MAIL_FROM, subject, text: body }).catch((e) => console.error('email failed', addr, e));
     } else console.log(`[email to ${addr}] ${subject} — ${text}`);
@@ -187,10 +188,10 @@ app.post('/staff/login', async (c) => {
   return c.json({ ok: true });
 });
 
-// Prices, bKash number and tutorial links are public (the install screen shows before login).
+// Prices and the club's number are public.
 app.get('/settings', async (c) => {
   const { results } = await c.env.DB.prepare('SELECT key, value FROM settings').all<{ key: string; value: string }>();
-  return c.json({ ...Object.fromEntries(results.map((r) => [r.key, r.value])) });
+  return c.json({ ...Object.fromEntries(results.map((r) => [r.key, r.value])), test_mode: loginOpen(c.env) ? '' : '1' });
 });
 
 // Everything below needs a session.
@@ -213,6 +214,23 @@ app.post('/auth/logout', async (c) => {
     q(c.env, 'DELETE FROM push_subscriptions WHERE endpoint = ? AND user_id = ?', endpoint ?? '', c.get('user').id), // no alerts after logging out
   ]);
   deleteCookie(c, 'sid', { path: '/' });
+  return c.json({ ok: true });
+});
+
+// ---------- demo data (test mode only) ----------
+
+app.use('/demo', async (c, next) => {
+  if (!isStaff(c.get('user'))) return fail(c, 403, 'Staff only.');
+  await next();
+});
+app.get('/demo', async (c) => c.json((await q(c.env, 'SELECT name, email FROM users WHERE email LIKE ? ORDER BY id', `%${DEMO_EMAIL}`).all()).results));
+app.post('/demo', async (c) => {
+  if (loginOpen(c.env)) return fail(c, 403, 'Demo data is only for testing, before the app opens to players.');
+  await addDemo(c.env.DB, c.get('user').id);
+  return c.json({ ok: true });
+});
+app.delete('/demo', async (c) => {
+  await removeDemo(c.env.DB);
   return c.json({ ok: true });
 });
 
@@ -914,21 +932,38 @@ async function reopenPayments(env: Env, before: Row) {
   if (more.length) await env.DB.batch(more.map((p: Row) => q(env, 'UPDATE booking_players SET paid = 0 WHERE id = ?', p.id)));
 }
 
-// 30 more minutes, if the court is free. `duration_min` is what the manager saw, so a double tap can't add an hour.
-app.post('/manage/bookings/:id/extend', async (c) => {
+/** Once a slot is finished, anyone whose share is ৳0 has nothing to pay. */
+const settleZero = async (env: Env, id: number) => {
+  const b = (await loadBooking(env, id))!;
+  const zero = b.finished_at ? b.players.filter((p: Row) => p.status !== 'left' && p.due === 0 && !p.paid) : [];
+  if (zero.length) await env.DB.batch(zero.map((p: Row) => q(env, 'UPDATE booking_players SET paid = 1 WHERE id = ?', p.id)));
+};
+
+// Change how long they played and the club's own discount, any time until someone has paid.
+// `from` is the length the manager saw, so a double tap can't change it twice.
+app.put('/manage/bookings/:id/bill', async (c) => {
   const id = Number(c.req.param('id'));
-  const { duration_min } = await c.req.json<{ duration_min: number }>();
+  const { from, to, off } = await c.req.json<{ from: number; to: number; off: { kind: 'percent' | 'fixed'; value: number } | null }>();
   const b = await loadBooking(c.env, id);
-  if (!b || b.kind !== 'game' || b.status !== 'confirmed' || b.finished_at) return fail(c, 400, "This slot can't be extended.");
-  if (b.start_min + b.duration_min + STEP > OPEN_MINUTES) return fail(c, 400, 'The court closes then.');
+  if (!b || b.kind !== 'game' || b.status !== 'confirmed') return fail(c, 404, 'Booking not found.');
+  if (b.players.some((p: Row) => p.paid && p.due > 0)) return fail(c, 400, 'Someone has already paid. Undo their payment first.');
+  if (!Number.isInteger(to) || to < STEP || to % STEP) return fail(c, 400, 'Pick a length in half hours.');
+  if (b.start_min + to > OPEN_MINUTES) return fail(c, 400, 'The court closes then.');
+  if (off && (!['percent', 'fixed'].includes(off.kind) || !Number.isInteger(off.value) || off.value < 1 || off.value > (off.kind === 'percent' ? 100 : 100_000))) return fail(c, 400, 'Check the discount.');
+  if (from !== b.duration_min) return fail(c, 409, 'This slot just changed. Try again.');
+  const promo = b.promo_code ? await q(c.env, 'SELECT kind, value FROM promo_codes WHERE code = ?', b.promo_code).first<{ kind: 'percent' | 'fixed'; value: number }>() : null;
+  const price = to === from ? b.court_price : repriced(b.court_price, from, to, Number(await setting(c.env, 'hourly_rate')));
+  const d = courtDiscount(price, promo, off);
   const r = await q(c.env,
-    `UPDATE bookings SET duration_min = duration_min + ?, end_at = end_at + ?, court_price = court_price + ?
-     WHERE id = ? AND duration_min = ? AND status = 'confirmed' AND finished_at IS NULL
+    `UPDATE bookings SET duration_min = ?, end_at = start_at + ?, court_price = ?, discount = ?, club_discount = ?, off_kind = ?, off_value = ?
+     WHERE id = ? AND duration_min = ? AND status = 'confirmed'
        AND NOT EXISTS (SELECT 1 FROM bookings x WHERE x.id != ? AND x.play_date = ? AND ${ACTIVE} AND x.start_min < ? AND x.start_min + x.duration_min > ?)`,
-    STEP, STEP * MIN, courtPrice(STEP, Number(await setting(c.env, 'hourly_rate'))), id, Number(duration_min),
-    id, b.play_date, now(), b.start_min + b.duration_min + STEP, b.start_min + b.duration_min).run();
+    to, to * MIN, price, d.discount, d.club, off?.kind ?? null, off?.value ?? null, id, from,
+    id, b.play_date, now(), b.start_min + to, b.start_min + from).run();
   if (!r.meta.changes) return fail(c, 409, 'The court is booked right after this game.');
   await reopenPayments(c.env, b);
+  await settleZero(c.env, id);
+  if (to < from) later(c, notifyWaitlist(c.env, b.play_date));
   return c.json({ ok: true });
 });
 
@@ -995,19 +1030,20 @@ app.put('/manage/players/:pid/paid', async (c) => {
 });
 
 app.put('/manage/settings', async (c) => {
-  const body = await c.req.json<Record<string, string>>();
-  const allowed = ['hourly_rate', 'racket_price', 'ball_price', 'bkash_number', 'club_phone', 'tutorial_ios', 'tutorial_android'];
-  const stmts = [];
-  for (const [k, v] of Object.entries(body)) {
-    if (!allowed.includes(k)) continue;
-    const val = String(v).trim();
-    const ok = k === 'bkash_number' || k === 'club_phone' ? val === '' || /^01[3-9]\d{8}$/.test(val)
-      : k.startsWith('tutorial_') ? val === '' || (/^https:\/\/\S+$/.test(val) && val.length <= 300)
-      : /^\d{1,6}$/.test(val);
-    if (!ok) return fail(c, 400, `Bad value for ${k}.`);
-    stmts.push(q(c.env, 'UPDATE settings SET value = ? WHERE key = ?', val, k));
+  const { court_price, court_minutes, club_phone, bkash_number } = await c.req.json<Record<string, string | undefined>>();
+  const set: [string, string][] = [];
+  if (court_price !== undefined || court_minutes !== undefined) {
+    const price = Number(court_price), minutes = Number(court_minutes);
+    if (!Number.isInteger(price) || price < 1 || price > 1_000_000) return fail(c, 400, 'Enter the court price.');
+    if (!Number.isInteger(minutes) || minutes < STEP || minutes > OPEN_MINUTES || minutes % STEP) return fail(c, 400, 'Pick the time this price is for.');
+    set.push(['court_price', String(price)], ['court_minutes', String(minutes)], ['hourly_rate', String((price * 60) / minutes)]);
   }
-  if (stmts.length) await c.env.DB.batch(stmts);
+  for (const [k, v] of [['club_phone', club_phone], ['bkash_number', bkash_number]] as const) {
+    if (v === undefined) continue;
+    if (v !== '' && !/^01[3-9]\d{8}$/.test(v)) return fail(c, 400, 'Enter a mobile number like 017XXXXXXXX.');
+    set.push([k, v]);
+  }
+  if (set.length) await c.env.DB.batch(set.map(([k, v]) => q(c.env, 'UPDATE settings SET value = ? WHERE key = ?', v, k)));
   return c.json({ ok: true });
 });
 
@@ -1243,6 +1279,7 @@ app.onError((err, c) => {
 // ---------- every 5 minutes ----------
 
 async function tick(env: Env) {
+  if (loginOpen(env) && await q(env, 'SELECT 1 FROM users WHERE email LIKE ?', `%${DEMO_EMAIL}`).first()) await removeDemo(env.DB);
   const t = now();
   // 1. Release unpaid holds.
   const { results: expired } = await q(env, `UPDATE bookings SET status = 'expired' WHERE status = 'held' AND held_until <= ? RETURNING *`, t).all<Row>();

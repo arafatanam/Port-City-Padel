@@ -60,6 +60,7 @@ type Promo = { code: string; kind: 'percent' | 'fixed'; value: number; expires_o
 
 export function AdminPromos() {
   const [list, load] = useGet<Promo[]>('/manage/promos');
+  const [adding, setAdding] = useState(false);
   const [f, setF] = useState({ code: '', kind: 'percent', value: '', expires_on: '', max_uses: '', per_player: '1' });
   const [err, setErr] = useState('');
 
@@ -67,30 +68,37 @@ export function AdminPromos() {
     e.preventDefault(); setErr('');
     try {
       await api('/manage/promos', { body: { ...f, value: Number(f.value), max_uses: f.max_uses ? Number(f.max_uses) : null, per_player: Number(f.per_player) } });
-      setF({ code: '', kind: 'percent', value: '', expires_on: '', max_uses: '', per_player: '1' }); load();
+      setF({ code: '', kind: 'percent', value: '', expires_on: '', max_uses: '', per_player: '1' }); setAdding(false); load();
     } catch (x) { setErr((x as Error).message); }
   }
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement>) => setF({ ...f, [k]: k === 'code' ? e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '') : e.target.value });
 
+  if (adding) return (
+    <form className="card promo" onSubmit={create}>
+      <div className="between"><h2>New promo code</h2><button type="button" className="btn ghost small" onClick={() => setAdding(false)}>Close</button></div>
+      <div className="row">
+        <div className="field" style={{ flex: 1 }}><label htmlFor="pc">Code</label><input id="pc" className="input" placeholder="NEWYEAR" autoComplete="off" value={f.code} onChange={set('code')} /></div>
+        <div className="field" style={{ flex: 1 }}><label htmlFor="pe">Last game date</label><input id="pe" className="input" type="date" min={todayPlayDate()} value={f.expires_on} onChange={set('expires_on')} /></div>
+      </div>
+      <div className="row" style={{ alignItems: 'flex-end' }}>
+        <div className="field" style={{ flex: 1 }}><label htmlFor="pv">Discount</label><input id="pv" className="input" inputMode="numeric" placeholder={f.kind === 'percent' ? '10' : '500'} value={f.value} onChange={set('value')} /></div>
+        <div className="seg" role="group" aria-label="Discount type" style={{ flex: 1 }}>
+          <button type="button" style={{ flex: 1 }} aria-pressed={f.kind === 'percent'} onClick={() => setF({ ...f, kind: 'percent' })}>%</button>
+          <button type="button" style={{ flex: 1 }} aria-pressed={f.kind === 'fixed'} onClick={() => setF({ ...f, kind: 'fixed' })}>৳</button>
+        </div>
+      </div>
+      <div className="row">
+        <div className="field" style={{ flex: 1 }}><label htmlFor="pm">Total uses</label><input id="pm" className="input" inputMode="numeric" placeholder="No limit" value={f.max_uses} onChange={set('max_uses')} /></div>
+        <div className="field" style={{ flex: 1 }}><label htmlFor="pp">Per player</label><input id="pp" className="input" inputMode="numeric" value={f.per_player} onChange={set('per_player')} /></div>
+      </div>
+      {err ? <p className="error" role="alert">{err}</p> : <span className="muted small">Leave the date empty if the code never ends.</span>}
+      <button className="btn" disabled={f.code.length < 3 || !f.value}>Create code</button>
+    </form>
+  );
   return (
     <>
-      <form className="card" onSubmit={create}>
-        <h2>New promo code</h2>
-        <div className="field"><label htmlFor="pc">Code</label><input id="pc" className="input" placeholder="e.g. NEWYEAR" value={f.code} onChange={set('code')} /></div>
-        <div className="seg" role="group" aria-label="Discount type" style={{ alignSelf: 'flex-start' }}>
-          <button type="button" aria-pressed={f.kind === 'percent'} onClick={() => setF({ ...f, kind: 'percent' })}>% off</button>
-          <button type="button" aria-pressed={f.kind === 'fixed'} onClick={() => setF({ ...f, kind: 'fixed' })}>৳ off</button>
-        </div>
-        <div className="field"><label htmlFor="pv">{f.kind === 'percent' ? 'Percent off the court price' : 'Taka off the court price'}</label>
-          <input id="pv" className="input" inputMode="numeric" value={f.value} onChange={set('value')} /></div>
-        <div className="field"><label htmlFor="pe">Last game date it works for (optional)</label><input id="pe" className="input" type="date" min={todayPlayDate()} value={f.expires_on} onChange={set('expires_on')} /></div>
-        <div className="row">
-          <div className="field" style={{ flex: 1 }}><label htmlFor="pm">Total uses</label><input id="pm" className="input" inputMode="numeric" placeholder="No limit" value={f.max_uses} onChange={set('max_uses')} /></div>
-          <div className="field" style={{ flex: 1 }}><label htmlFor="pp">Per player</label><input id="pp" className="input" inputMode="numeric" value={f.per_player} onChange={set('per_player')} /></div>
-        </div>
-        {err && <p className="error" role="alert">{err}</p>}
-        <button className="btn" disabled={f.code.length < 3 || !f.value}>Create code</button>
-      </form>
+      <button className="btn" onClick={() => setAdding(true)}>New promo code</button>
+      {!list ? <Loading /> : !list.length && <div className="card empty">No promo codes yet.</div>}
       {list?.map((p) => (
         <section key={p.code} className="card" style={{ opacity: p.active ? 1 : 0.6 }}>
           <div className="between">

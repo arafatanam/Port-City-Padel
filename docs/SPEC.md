@@ -21,7 +21,7 @@ Staff access: Club Admin and Court Manager buttons on the opening screen → 6-d
 
 Each role has its own app, with no player screens:
 - **Club Admin:** Events (tournaments), Rankings, Players, Promos. No court screen: tournaments block the court by themselves.
-- **Court Manager:** Court (day view, blocking, every game), Payments (games to finish or collect, from any day), Prices (court, racket, ball, club phone, tutorial links), Promos, Report (by month: income, unpaid, busiest hours, most active players; entry fees not included).
+- **Court Manager:** Court (day view, blocking, every game), Payments (games to finish or collect, from any day), Prices (court price for any length of time, club phone), Promos, Report (by month: income, unpaid, busiest hours, most active players; entry fees not included).
 
 Levels: **Beginner → Intermediate → Advanced → Pro**. Player picks their own; Club Admin can change it.
 
@@ -36,6 +36,7 @@ Levels: **Beginner → Intermediate → Advanced → Pro**. Player picks their o
 - Racket rent: **৳250 per racket per booking**, whatever the duration (Court Manager can change it).
 - Balls: 1 or 2 per addition, same price each.
 - Racket and ball prices are typed when adding them to a bill; the last price used stays the default.
+- The court price is an amount for any length (৳4,000 for 1.5h); every other length is worked out from it.
 - Promo codes (both admins): % or fixed amount off, expiry date, total-use limit, per-player limit.
 
 ## Booking and payment
@@ -43,7 +44,7 @@ Levels: **Beginner → Intermediate → Advanced → Pro**. Player picks their o
    Guests: when booking, a popup asks for their emails (optional). They get the game details and how to join the app. If they sign up with that email, the game and bill are already in their account. Someone who already has the app is added as a member.
 2. **No deposit for now** (`DEPOSITS_ON` in `src/shared/rules.ts`; the whole bKash deposit flow comes back when it's `true`). The booking is confirmed at once. Hosts can cancel until the game starts.
 3. **30 minutes before**, the Court Manager is notified to call or text the host: *Coming*, or *Not coming* (cancels the slot, tells the players and the waitlist). It also works after the start time if nobody shows up.
-4. During the game the Court Manager can **extend by 30 minutes** if the court is free; the price goes up with it.
+4. The Court Manager can **change the time played** in half hours, longer (if the court is free) or shorter, and the court price follows. They can also give an **on-the-spot discount**, % or ৳ off the court price, on top of any promo code. Both until someone has paid.
 5. Rackets, balls or anything else are added to the bill: for everyone, or only for chosen players.
 6. **Finish slot** sends every player their share (guests by email; the host is told what guests without email owe). Players pay at the centre: bKash QR code or cash. Nothing is paid in the app.
 7. **Payment done** closes it; players can also be marked paid one by one. If the bill goes up afterwards, whoever owes more is unpaid again.
@@ -81,7 +82,7 @@ Levels: **Beginner → Intermediate → Advanced → Pro**. Player picks their o
 - Later, if SMS is approved: phone number + SMS code.
 
 ## Install (the normal way in)
-- On phones, the website shows an install screen until it's opened from the home screen: iPhone steps (Safari → Share → Add to Home Screen), Android "Install app" button or ⋮ steps, links to the club's tutorial videos (set in Desk → Prices), and help for in-app browsers (Messenger, Instagram…). There is no way past it in a phone browser.
+- On phones, the website shows an install screen until it's opened from the home screen: iPhone steps (Safari → Share → Add to Home Screen), Android "Install app" button or ⋮ steps, and help for in-app browsers (Messenger, Instagram…). There is no way past it in a phone browser.
 - Login happens inside the installed app (on iPhone the home-screen app doesn't share the browser's login).
 - Computers skip the install screen (staff).
 
@@ -95,6 +96,9 @@ Levels: **Beginner → Intermediate → Advanced → Pro**. Player picks their o
 - D1 (SQLite) database. Cron Trigger every few minutes: close open spots, send reminders, expire unpaid holds.
 - Cloudflare Email Service for email (needs Workers Paid, $5/month).
 - Domain bought on Cloudflare.
+
+## Demo data
+- Test mode only: staff Profile → **Add demo data** (10 players, games around the current time, bills, promo codes, two tournaments). Removed in one tap, and automatically when real player login opens.
 
 ## Not in scope
 - Change logs, player-entered match results, "book again next week", automatic tournament brackets, paying inside the app, SMS from the app.

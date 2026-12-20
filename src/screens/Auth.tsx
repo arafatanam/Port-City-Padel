@@ -4,7 +4,7 @@ import { splashActions } from '../splash.ts';
 import { api, savePhoto, type Me } from '../api.ts';
 import { Back, CodeBoxes, LevelPick, LevelRow, PhotoPick, go } from '../ui.tsx';
 import { taka } from '../shared/rules.ts';
-import { NotificationsCard } from './Setup.tsx';
+import { DemoCard, NotificationsCard } from './Setup.tsx';
 import { permission } from '../pwa.ts';
 
 export type Portal = 'club_admin' | 'court_manager';
@@ -178,6 +178,7 @@ export function Profile({ me, first, onDone, onLogout }: { me: Me; first?: boole
             <button type="button" className="btn ghost" onClick={() => api('/push/test', { body: {} }).then(() => setTest('Sent. It should arrive in a few seconds.'))}>Send a test notification</button>
           )}
           {test && <p className="muted" role="status" style={{ margin: 0 }}>{test}</p>}
+          {staff && <DemoCard />}
           <button type="button" className="btn danger" onClick={onLogout}>Log out</button>
         </>
       )}

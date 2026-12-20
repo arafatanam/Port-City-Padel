@@ -148,3 +148,9 @@ img.avatar { object-fit: cover; }
 select.input { appearance: none; padding-right: 40px; background: var(--bg) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%239AA7BD' stroke-width='2'%3E%3Cpath d='M3 6l5 5 5-5'/%3E%3C/svg%3E") no-repeat right 14px center; }
 a.phone { color: var(--accent); text-decoration: none; font-weight: 700; }
 .card.list-btn { background: var(--surface); border: 1px solid var(--line); border-radius: 18px; padding: 16px; }
+.field { min-width: 0; }
+/* iPhone gives date fields their own width and pushes them out of the card; this makes them behave like any other field. */
+input[type='date'].input { -webkit-appearance: none; appearance: none; min-width: 0; max-width: 100%; }
+input[type='date'].input::-webkit-date-and-time-value { text-align: left; }
+.seg button { min-width: 44px; }
+.promo .input { min-height: 46px; }

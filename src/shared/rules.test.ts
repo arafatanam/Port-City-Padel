@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  startAt, clock, todayPlayDate, validSlot, freeStarts, courtPrice, deposit,
+  startAt, clock, todayPlayDate, validSlot, freeStarts, courtPrice, courtDiscount, repriced, deposit,
   discountFor, splitEven, shares, cancelGivesCredit, canDropFree, spotsOpen, canReschedule,
 } from './rules.ts';
 
@@ -89,4 +89,17 @@ test('cancel for credit only 1 hour or more before', () => {
   const start = Date.parse('2026-12-18T15:00:00Z');
   assert.ok(cancelGivesCredit(start, start - 60 * 60_000));
   assert.ok(!cancelGivesCredit(start, start - 59 * 60_000));
+});
+
+test('changing the length reprices at the booked rate', () => {
+  assert.equal(repriced(6000, 120, 90, 3000), 4500);
+  assert.equal(repriced(4000, 90, 60, 4000 / 1.5), 2667);
+  assert.equal(repriced(6000, 120, 90, 9999), 4500); // price list changed since: old rate stays
+});
+
+test('club discount comes after the promo and never goes below zero', () => {
+  const ten = { kind: 'percent', value: 10 } as const;
+  assert.deepEqual(courtDiscount(6000, null, ten), { discount: 600, club: 600 });
+  assert.deepEqual(courtDiscount(6000, ten, ten), { discount: 1140, club: 540 });
+  assert.deepEqual(courtDiscount(3000, ten, { kind: 'fixed', value: 5000 }), { discount: 3000, club: 2700 });
 });

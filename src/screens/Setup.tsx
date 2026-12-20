@@ -1,12 +1,7 @@
 import { useEffect, useState } from 'react';
-import { api } from '../api.ts';
+import { api, useGet } from '../api.ts';
+import { ask } from '../ui.tsx';
 import { platform, inAppBrowser, canPromptInstall, onInstallReady, promptInstall, enablePush, permission, pushSupported } from '../pwa.ts';
-
-function useTutorials() {
-  const [s, setS] = useState<Record<string, string>>({});
-  useEffect(() => { api('/settings').then(setS).catch(() => {}); }, []);
-  return { ios: s.tutorial_ios, android: s.tutorial_android };
-}
 
 const ShareIcon = () => (
   <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-label="Share" role="img" style={{ verticalAlign: 'middle' }}>
@@ -25,12 +20,10 @@ function Step({ n, children }: { n: number; children: React.ReactNode }) {
 
 /** Shown on phones until the app is opened from the home screen. */
 export function InstallScreen() {
-  const tut = useTutorials();
   const [ready, setReady] = useState(canPromptInstall());
   const [done, setDone] = useState(false);
   const [copied, setCopied] = useState(false);
   useEffect(() => onInstallReady(() => setReady(true)), []);
-  const video = platform === 'ios' ? tut.ios : tut.android;
 
   return (
     <div className="stack" style={{ gap: 18, paddingTop: 8 }}>
@@ -72,8 +65,6 @@ export function InstallScreen() {
           <Step n={ready ? 1 : 3}>Open <b>Port City Padel</b> from your home screen and log in there.</Step>
         </section>
       )}
-
-      {video && <a className="btn ghost" href={video} target="_blank" rel="noopener noreferrer">Watch the video guide</a>}
     </div>
   );
 }
@@ -127,6 +118,36 @@ export function NotificationsCard({ missing = 'open spots and drop-out alerts' }
         </>
       )}
       {msg && <p className="error" role="alert">{msg}</p>}
+    </section>
+  );
+}
+
+/** Staff profile, test mode only: fills the app with pretend players and games, and takes them out again. */
+export function DemoCard() {
+  const [settings] = useGet<Record<string, string>>('/settings');
+  const [people, load] = useGet<{ name: string; email: string }[]>('/demo');
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState('');
+  if (!people || !settings || (!settings.test_mode && !people.length)) return null;
+  const run = async (method: string, done: string) => {
+    setBusy(true); setMsg('');
+    await api('/demo', { method }).then(() => { setMsg(done); load(); }).catch((e) => setMsg(e.message));
+    setBusy(false);
+  };
+  return (
+    <section className="card">
+      <h2>Demo data</h2>
+      {people.length === 0 ? (
+        <span className="muted">Fills the app with 10 pretend players, games, bills, promo codes and tournaments, so you can try everything. You can remove it all in one tap.</span>
+      ) : (
+        <>
+          <span className="muted">Log in as any of these players from the opening screen, with the test code:</span>
+          <span className="small">{people.map((p) => p.email).join(', ')}</span>
+        </>
+      )}
+      {settings.test_mode && <button type="button" className="btn ghost" disabled={busy} onClick={() => run('POST', 'Demo data is ready. Look around.')}>{busy ? 'Working…' : people.length ? 'Start again with fresh demo data' : 'Add demo data'}</button>}
+      {people.length > 0 && <button type="button" className="btn danger" disabled={busy} onClick={async () => (await ask('Remove all demo players, their games, promo codes and tournaments? Real accounts stay.', 'Remove demo data')) && run('DELETE', 'Demo data removed.')}>Remove demo data</button>}
+      {msg && <p className="muted" role="status" style={{ margin: 0 }}>{msg}</p>}
     </section>
   );
 }

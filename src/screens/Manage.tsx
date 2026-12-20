@@ -123,31 +123,36 @@ export function Prices() {
 }
 
 function PriceForm({ settings, msg, setMsg, onSaved }: { settings: Record<string, string>; msg: string; setMsg: (m: string) => void; onSaved: () => void }) {
-  const [v, setV] = useState(settings);
-  const fields: [string, string, string][] = [
-    ['hourly_rate', 'Court price per hour (৳)', 'numeric'],
-    ['racket_price', 'Racket rent, each (৳)', 'numeric'],
-    ['ball_price', 'Ball, each (৳)', 'numeric'],
-    ...(DEPOSITS_ON ? [['bkash_number', 'Club bKash number', 'tel'] as [string, string, string]] : []),
-    ['club_phone', 'Phone number players call to book more', 'tel'],
-    ['tutorial_ios', 'iPhone install video link', 'url'],
-    ['tutorial_android', 'Android install video link', 'url'],
-  ];
+  const [price, setPrice] = useState(settings.court_price);
+  const [minutes, setMinutes] = useState(Number(settings.court_minutes) || 60);
+  const [phone, setPhone] = useState(settings.club_phone);
+  const [bkash, setBkash] = useState(settings.bkash_number);
+  const digits = (set: (v: string) => void) => (e: React.ChangeEvent<HTMLInputElement>) => setMsg('') ?? set(e.target.value.replace(/\D/g, '').slice(0, 11));
   async function save(e: React.FormEvent) {
     e.preventDefault(); setMsg('');
-    try { await api('/manage/settings', { method: 'PUT', body: v }); setMsg('Saved.'); onSaved(); } catch (x) { setMsg((x as Error).message); }
+    try { await api('/manage/settings', { method: 'PUT', body: { court_price: price, court_minutes: String(minutes), club_phone: phone, ...(DEPOSITS_ON ? { bkash_number: bkash } : {}) } }); setMsg('Saved.'); onSaved(); }
+    catch (x) { setMsg((x as Error).message); }
   }
   return (
     <form className="card" onSubmit={save}>
-      {fields.map(([k, label, mode]) => (
-        <div key={k} className="field">
-          <label htmlFor={k}>{label}</label>
-          <input id={k} className="input" inputMode={mode as 'numeric'} value={v[k] ?? ''} onChange={(e) => setV({ ...v, [k]: e.target.value.trim() })} />
+      <div className="row" style={{ alignItems: 'flex-end' }}>
+        <div className="field" style={{ flex: 1 }}><label htmlFor="cp">Court price (৳)</label><input id="cp" className="input" inputMode="numeric" value={price} onChange={digits(setPrice)} /></div>
+        <div className="field" style={{ flex: 1 }}>
+          <label htmlFor="cm">For</label>
+          <select id="cm" className="input" value={minutes} onChange={(e) => { setMsg(''); setMinutes(Number(e.target.value)); }}>
+            {Array.from({ length: 8 }, (_, i) => (i + 1) * 30).map((m) => <option key={m} value={m}>{m === 30 ? '30 minutes' : m === 60 ? '1 hour' : `${m / 60} hours`}</option>)}
+          </select>
         </div>
-      ))}
-      <p className="muted small" style={{ margin: 0 }}>New prices apply to new bookings. Existing bookings keep their price.</p>
-      {msg && <p className="muted" role="status">{msg}</p>}
-      <button className="btn">Save prices</button>
+      </div>
+      <div className="times" aria-label="What players pay">
+        {[60, 90, 120, 180].map((m) => (
+          <span key={m} style={{ textAlign: 'center' }}><span className="muted small">{hours(m)}</span><br /><b>{taka(courtPrice(m, (Number(price) * 60) / minutes))}</b></span>
+        ))}
+      </div>
+      <div className="field"><label htmlFor="cf">Number players call to book more</label><input id="cf" className="input" type="tel" inputMode="tel" placeholder="017XXXXXXXX" value={phone} onChange={digits(setPhone)} /></div>
+      {DEPOSITS_ON && <div className="field"><label htmlFor="cb">Club bKash number</label><input id="cb" className="input" type="tel" inputMode="tel" value={bkash} onChange={digits(setBkash)} /></div>}
+      <p className="muted small" role="status" style={{ margin: 0 }}>{msg || 'Existing bookings keep their price. Racket and ball prices are set when you add them to a bill.'}</p>
+      <button className="btn" disabled={!Number(price)}>Save</button>
     </form>
   );
 }
