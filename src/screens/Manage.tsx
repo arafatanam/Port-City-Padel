@@ -2,10 +2,11 @@ import { useEffect, useMemo, useState } from 'react';
 import { api, useGet, type Booking } from '../api.ts';
 import { Back, Loading, ask } from '../ui.tsx';
 import { BookingBody } from './Booking.tsx';
+import { AddPlayer, MemberSearch, PlayerRow, type Other } from './Book.tsx';
 import { NotificationsCard } from './Setup.tsx';
 import { dayLabel } from './Home.tsx';
 import { LengthCard, TimePick, range, type Slot } from './TimePick.tsx';
-import { addDays, BOOK_AHEAD_DAYS, DEPOSITS_ON, OPEN_MINUTES, clock, hours, taka, todayPlayDate, type Busy } from '../shared/rules.ts';
+import { addDays, BOOK_AHEAD_DAYS, DEPOSITS_ON, MAX_PLAYERS, OPEN_MINUTES, courtPrice, clock, hours, taka, todayPlayDate, type Busy } from '../shared/rules.ts';
 
 function Badge({ b }: { b: Booking }) {
   const due = b.players.reduce((a, p) => a + (p.paid || p.status === 'left' ? 0 : p.due), 0);
@@ -69,6 +70,7 @@ export function Day() {
         <span className="muted">{dayLabel(date)} · or pick any date</span>
         <input className="input" type="date" style={{ width: 170 }} value={date} onChange={(e) => { if (e.target.value) setDate(e.target.value); }} />
       </label>
+      <BookFor date={date} onDone={load} />
       <BlockCourt date={date} onDone={load} />
     </Games>
   );
@@ -127,6 +129,7 @@ function PriceForm({ settings, msg, setMsg, onSaved }: { settings: Record<string
     ['racket_price', 'Racket rent, each (৳)', 'numeric'],
     ['ball_price', 'Ball, each (৳)', 'numeric'],
     ...(DEPOSITS_ON ? [['bkash_number', 'Club bKash number', 'tel'] as [string, string, string]] : []),
+    ['club_phone', 'Phone number players call to book more', 'tel'],
     ['tutorial_ios', 'iPhone install video link', 'url'],
     ['tutorial_android', 'Android install video link', 'url'],
   ];
@@ -171,5 +174,95 @@ function BlockCourt({ date, onDone }: { date: string; onDone: () => void }) {
       {err && <p className="error" role="alert">{err}</p>}
       <button className="btn" disabled={!slot || label.trim().length < 2} onClick={save}>{slot ? `Block ${range(slot)}` : 'Pick a time'}</button>
     </section>
+  );
+}
+
+/** The manager books for a player who called. No booking limit here. */
+function BookFor({ date, onDone }: { date: string; onDone: () => void }) {
+  const [openForm, setOpenForm] = useState(false);
+  const [host, setHost] = useState<Other | null>(null);
+  const [others, setOthers] = useState<Other[]>([]);
+  const [slot, setSlot] = useState<Slot | null>(null);
+  const [busy, loadBusy] = useGet<Busy[]>(`/availability?date=${date}`);
+  const [settings] = useGet<Record<string, string>>('/settings');
+  const [err, setErr] = useState('');
+  const [sending, setSending] = useState(false);
+  const close = () => { setOpenForm(false); setHost(null); setOthers([]); setSlot(null); setErr(''); };
+  async function save() {
+    setErr(''); setSending(true);
+    try {
+      await api('/bookings', { body: { host_id: host!.user_id, date, start_min: slot!.start, duration_min: slot!.dur, players: others.map((o) => ({ user_id: o.user_id, guest_name: o.guest_name, level: o.level })) } });
+      close(); onDone();
+    } catch (e) { setErr((e as Error).message); }
+    loadBusy(); setSending(false);
+  }
+  if (!openForm) return <button className="btn ghost" onClick={() => { loadBusy(); setOpenForm(true); }}>Book for a player</button>;
+  const taken = [host?.user_id ?? 0, ...others.map((o) => o.user_id ?? 0)];
+  return (
+    <section className="card reveal" aria-label="Book for a player">
+      <div className="between"><h2>Book for a player</h2><button className="btn ghost small" onClick={close}>Close</button></div>
+      {!host ? <MemberSearch taken={taken} onPick={(m) => setHost({ user_id: m.id, name: m.name, level: m.level, photo_at: m.photo_at })} placeholder="Who called? Search a member" /> : (
+        <>
+          <PlayerRow name={host.name} id={host.user_id} photo={host.photo_at} level={host.level} tag="Host" onRemove={() => setHost(null)} />
+          {others.map((o, i) => <PlayerRow key={i} name={o.name} id={o.user_id} photo={o.photo_at} level={o.level} tag={o.user_id ? 'Member' : 'Guest'} onRemove={() => setOthers(others.filter((_, j) => j !== i))} />)}
+          {others.length < MAX_PLAYERS - 1 && <AddPlayer taken={taken} onAdd={(o) => setOthers([...others, o])} />}
+          {busy && <TimePick date={date} busy={busy} value={slot} onPick={setSlot} />}
+          {busy && slot && <LengthCard busy={busy} slot={slot} onPick={setSlot} />}
+        </>
+      )}
+      {err && <p className="error" role="alert">{err}</p>}
+      {host && <button className="btn" disabled={!slot || sending} onClick={save}>{slot ? `Book ${range(slot)} · ${taka(courtPrice(slot.dur, Number(settings?.hourly_rate || 3000)))}` : 'Pick a time'}</button>}
+    </section>
+  );
+}
+
+type Monthly = {
+  games: number; hours: number; cancelled: number; court: number; extras: number; unpaid: number;
+  busiest: { start_min: number; hours: number }[]; players: { id: number; name: string; games: number }[];
+};
+
+export function Report() {
+  const [month, setMonth] = useState(() => todayPlayDate().slice(0, 7));
+  const [r] = useGet<Monthly>(`/manage/report?month=${month}`);
+  const move = (n: number) => { const [y, m] = month.split('-').map(Number); setMonth(new Date(Date.UTC(y, m - 1 + n)).toISOString().slice(0, 7)); };
+  const title = new Date(`${month}-15T12:00:00Z`).toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+  return (
+    <>
+      <div className="between">
+        <button className="btn ghost small" onClick={() => move(-1)} aria-label="Previous month">←</button>
+        <b>{title}</b>
+        <button className="btn ghost small" disabled={month >= todayPlayDate().slice(0, 7)} onClick={() => move(1)} aria-label="Next month">→</button>
+      </div>
+      {!r ? <Loading rows={3} /> : r.games + r.cancelled === 0 ? <div className="card empty">No games in {title}.</div> : (
+        <>
+          <section className="hero">
+            <span className="muted" style={{ color: '#b9c6da' }}>Received</span>
+            <h1>{taka(r.court + r.extras - r.unpaid)}</h1>
+            {r.unpaid > 0 && <a className="badge warn" style={{ alignSelf: 'flex-start', textDecoration: 'none' }} href="#/payments">{taka(r.unpaid)} still to collect</a>}
+          </section>
+          <section className="card">
+            <h2>Income</h2>
+            <div className="lines">
+              <div className="between"><span>Court</span><span>{taka(r.court)}</span></div>
+              <div className="between"><span>Rackets, balls, other</span><span>{taka(r.extras)}</span></div>
+              <div className="between total"><span>Total billed</span><span>{taka(r.court + r.extras)}</span></div>
+            </div>
+            <span className="muted small">{r.games} {r.games === 1 ? 'game' : 'games'} · {r.hours}h played · {r.cancelled} cancelled. Tournament entry fees are not included.</span>
+          </section>
+          {r.busiest.length > 0 && (
+            <section className="card">
+              <h2>Busiest hours</h2>
+              <div className="lines">{r.busiest.map((h) => <div key={h.start_min} className="between"><span>{range({ start: h.start_min, dur: 60 })}</span><span>{h.hours}h played</span></div>)}</div>
+            </section>
+          )}
+          {r.players.length > 0 && (
+            <section className="card">
+              <h2>Most active players</h2>
+              <div className="lines">{r.players.map((p) => <div key={p.id} className="between"><span>{p.name}</span><span>{p.games} {p.games === 1 ? 'game' : 'games'}</span></div>)}</div>
+            </section>
+          )}
+        </>
+      )}
+    </>
   );
 }

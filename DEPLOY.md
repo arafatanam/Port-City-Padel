@@ -47,7 +47,7 @@ People who installed the app from the `workers.dev` address must reinstall it fr
 ## 6. First run
 1. Open the address on your phone → follow the install steps → open the app from the home screen → tap **Club Admin**, enter the PIN, then add your name and photo.
 2. Allow notifications, then **Profile → Send a test notification**.
-3. As Court Manager, open **Prices:** set the court, racket and ball prices, and the links to your iPhone and Android tutorial videos (they appear on the install screen).
+3. As Court Manager, open **Prices:** set the court, racket and ball prices, the phone number players call, and the links to your iPhone and Android tutorial videos (they appear on the install screen).
 
 ## Updates
 - No app store: the app on each phone is the website.

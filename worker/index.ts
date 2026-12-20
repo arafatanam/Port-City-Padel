@@ -1,7 +1,7 @@
 import { Hono, type Context } from 'hono';
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import {
-  LEVELS, MAX_PLAYERS, HOLD_MINUTES, SPOT_CLOSE_MINUTES, REMINDER_MINUTES, CALL_MINUTES, OPEN_MINUTES, STEP, BOOK_AHEAD_DAYS,
+  LEVELS, MAX_PLAYERS, HOLD_MINUTES, SPOT_CLOSE_MINUTES, REMINDER_MINUTES, CALL_MINUTES, OPEN_MINUTES, STEP, BOOK_AHEAD_DAYS, MAX_UPCOMING,
   startAt, validSlot, courtPrice, deposit, discountFor, shares, cancelGivesCredit, canDropFree, spotsOpen,
   canReschedule, freeStarts, clock, hours, taka, todayPlayDate,
 } from '../src/shared/rules.ts';
@@ -373,23 +373,41 @@ async function releasePromo(env: Env, bookingId: number) {
 // ---------- bookings ----------
 
 async function loadBooking(env: Env, id: number): Promise<Row | null> {
-  const b = await q(env, 'SELECT * FROM bookings WHERE id = ?', id).first<Row>();
-  if (!b) return null;
-  const players = (await q(env,
-    `SELECT p.*, COALESCE(u.name, p.guest_name) AS name, COALESCE(u.email, p.guest_email) AS email, u.phone, u.photo_at FROM booking_players p
-     LEFT JOIN users u ON u.id = p.user_id WHERE p.booking_id = ? ORDER BY p.is_host DESC, p.id`, id).all<Row>()).results;
-  const extras = (await q(env, 'SELECT * FROM extras WHERE booking_id = ? ORDER BY id', id).all<Row>())
-    .results.map((e) => ({ ...e, payer_ids: JSON.parse(e.payer_ids) as number[] })) as Row[];
-  const spots = (await q(env, `SELECT * FROM open_spots WHERE booking_id = ? AND status = 'open' ORDER BY id`, id).all<Row>()).results;
-  // Players who dropped out in time pay nothing; late drop-outs pay until replaced.
-  const paying = players.filter((p) => p.status !== 'left');
-  const s = shares(b.court_price - b.discount, paying.map((p) => p.id), extras as { amount: number; payer_ids: number[] }[]);
-  for (const p of players) {
-    p.share = s.get(p.id) ?? 0;
-    p.due = p.is_host ? Math.max(0, p.share - b.deposit) : p.share;
-  }
-  if (b.status === 'held' && b.held_until < now()) b.status = 'expired';
-  return { ...b, players, extras, spots, plays: players.filter((p) => p.status === 'in').length };
+  return (await loadBookings(env, [id]))[0] ?? null;
+}
+
+/** Any number of bookings in 4 queries, in the order of `ids` (Cloudflare limits queries per request). */
+async function loadBookings(env: Env, ids: number[]): Promise<Row[]> {
+  if (!ids.length) return [];
+  const list = JSON.stringify(ids), IN = 'IN (SELECT value FROM json_each(?))';
+  const [bs, ps, es, ss] = (await env.DB.batch<Row>([
+    q(env, `SELECT * FROM bookings WHERE id ${IN}`, list),
+    q(env, `SELECT p.*, COALESCE(u.name, p.guest_name) AS name, COALESCE(u.email, p.guest_email) AS email, u.phone, u.photo_at FROM booking_players p
+      LEFT JOIN users u ON u.id = p.user_id WHERE p.booking_id ${IN} ORDER BY p.is_host DESC, p.id`, list),
+    q(env, `SELECT * FROM extras WHERE booking_id ${IN} ORDER BY id`, list),
+    q(env, `SELECT * FROM open_spots WHERE booking_id ${IN} AND status = 'open' ORDER BY id`, list),
+  ])).map((r) => r.results);
+  const group = (rows: Row[]) => {
+    const m = new Map<number, Row[]>();
+    for (const r of rows) m.set(r.booking_id, [...(m.get(r.booking_id) ?? []), r]);
+    return (id: number) => m.get(id) ?? [];
+  };
+  const playersOf = group(ps), extrasOf = group(es), spotsOf = group(ss), byId = new Map(bs.map((b) => [b.id as number, b]));
+  return ids.flatMap((id) => {
+    const b = byId.get(id);
+    if (!b) return [];
+    const players = playersOf(id);
+    const extras = extrasOf(id).map((e) => ({ ...e, payer_ids: JSON.parse(e.payer_ids) as number[] })) as Row[];
+    // Players who dropped out in time pay nothing; late drop-outs pay until replaced.
+    const paying = players.filter((p) => p.status !== 'left');
+    const s = shares(b.court_price - b.discount, paying.map((p) => p.id), extras as { amount: number; payer_ids: number[] }[]);
+    for (const p of players) {
+      p.share = s.get(p.id) ?? 0;
+      p.due = p.is_host ? Math.max(0, p.share - b.deposit) : p.share;
+    }
+    if (b.status === 'held' && b.held_until < now()) b.status = 'expired';
+    return [{ ...b, players, extras, spots: spotsOf(id), plays: players.filter((p) => p.status === 'in').length }];
+  });
 }
 
 /** Members, and guests who gave an email. */
@@ -413,13 +431,20 @@ const canSee = (u: User, b: Row) => isStaff(u) || b.players.some((p: Row) => p.u
 
 type PlayerIn = { user_id?: number; guest_name?: string; guest_email?: string; level?: number };
 
+/** A host's bookings still to be played. One stops counting when it's finished or its time is over. */
+const UPCOMING = `SELECT COUNT(*) AS n FROM bookings WHERE host_id = ? AND kind = 'game' AND finished_at IS NULL AND end_at > ? AND ${ACTIVE}`;
+
 app.post('/bookings', async (c) => {
-  const me = c.get('user');
-  if (!me.name) return fail(c, 400, 'Finish your profile first.');
   const body = await c.req.json<{
+    host_id?: number;
     date: string; start_min: number; duration_min: number; players: PlayerIn[]; trx?: string;
     promo?: string; spots?: { count: number; min_level: number };
   }>();
+  // The Court Manager books for a player who called, without the limit. `me` is the host either way.
+  const byClub = c.get('user').role === 'court_manager';
+  const me = byClub ? await q(c.env, `SELECT * FROM users WHERE id = ? AND role = 'player'`, Number(body.host_id) || 0).first<User>() : c.get('user');
+  if (!me || me.role !== 'player') return fail(c, 400, byClub ? 'Pick the player.' : 'Only players can book.');
+  if (!me.name) return fail(c, 400, 'Finish your profile first.');
   const { date, start_min, duration_min } = body;
   if (!isDate(date) || !validSlot(start_min, duration_min)) return fail(c, 400, 'Pick a valid time.');
   const start = startAt(date, start_min);
@@ -453,6 +478,11 @@ app.post('/bookings', async (c) => {
     if (name.length < 2 || name.length > 40 || !levelOk(p.level)) return fail(c, 400, 'Each guest needs a name and level.');
   }
 
+  if (!byClub) {
+    const n = await q(c.env, UPCOMING, me.id, now(), now()).first<{ n: number }>();
+    if (n!.n >= MAX_UPCOMING) return fail(c, 403, `You already have ${MAX_UPCOMING} bookings. Call the Court Manager to book another.`);
+  }
+
   const price = courtPrice(duration_min, Number(await setting(c.env, 'hourly_rate')));
   let promo: Row | null = null;
   if (body.promo) {
@@ -476,10 +506,11 @@ app.post('/bookings', async (c) => {
     `INSERT INTO bookings (host_id, play_date, start_min, duration_min, start_at, end_at, status, court_price, discount, promo_code, deposit, credit_used, deposit_trx, held_until, created_at)
      SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
      WHERE NOT EXISTS (SELECT 1 FROM bookings WHERE play_date = ? AND ${ACTIVE} AND start_min < ? AND start_min + duration_min > ?)
+       AND (? OR (${UPCOMING}) < ?) -- again here, so two taps at once can't pass the limit
      RETURNING id`,
     me.id, date, start_min, duration_min, start, start + duration_min * MIN, needTrx ? 'held' : 'confirmed', price, discount,
     promo?.code ?? null, dep, creditUsed, needTrx ? trx : null, needTrx ? t + HOLD_MINUTES * MIN : null, t,
-    date, t, start_min + duration_min, start_min).first<{ id: number }>();
+    date, t, start_min + duration_min, start_min, byClub ? 1 : 0, me.id, t, t, MAX_UPCOMING).first<{ id: number }>();
   if (!booking) {
     if (promo) await q(c.env, 'UPDATE promo_codes SET uses = uses - 1 WHERE code = ?', promo.code).run();
     return fail(c, 409, 'Someone just took that time. Pick another.');
@@ -500,6 +531,7 @@ app.post('/bookings', async (c) => {
 
   const b = (await loadBooking(c.env, booking.id))!;
   later(c, (async () => {
+    if (byClub) await notify(c.env, [me.email], 'The club booked a game for you', `O2 Padel on ${when(b)} is booked in your name. Can't make it? Cancel it in the app.`, `/#/b/${b.id}`);
     if (needTrx) {
       await notify(c.env, await managers(c.env), `Check a deposit: ${taka(dep - creditUsed)}`,
         `${me.name} booked ${when(b)}. TrxID ${trx}. Confirm within ${HOLD_MINUTES} minutes or the slot is released.`, '/#/deposits');
@@ -774,8 +806,7 @@ app.use('/manage/*', async (c, next) => {
 app.get('/manage/day', async (c) => {
   const date = c.req.query('date') ?? todayPlayDate();
   const { results } = await q(c.env, `SELECT id FROM bookings WHERE play_date = ? AND status IN ('held', 'confirmed') ORDER BY start_min`, date).all<Row>();
-  const list = await Promise.all(results.map((r) => loadBooking(c.env, r.id)));
-  return c.json(list.filter((b) => b && b.status !== 'expired'));
+  return c.json((await loadBookings(c.env, results.map((r) => r.id))).filter((b) => b.status !== 'expired'));
 });
 
 // Games that started and still need finishing or paying, whatever the day.
@@ -784,12 +815,37 @@ app.get('/manage/open', async (c) => {
     `SELECT id FROM bookings b WHERE status = 'confirmed' AND kind = 'game' AND start_at <= ?
        AND (finished_at IS NULL OR EXISTS (SELECT 1 FROM booking_players p WHERE p.booking_id = b.id AND p.status != 'left' AND p.paid = 0))
      ORDER BY start_at LIMIT 50`, now()).all<Row>();
-  return c.json(await Promise.all(results.map((r) => loadBooking(c.env, r.id))));
+  return c.json(await loadBookings(c.env, results.map((r) => r.id)));
+});
+
+// One month of games that have started: money, busiest hours, most active players.
+app.get('/manage/report', async (c) => {
+  const month = c.req.query('month') ?? '';
+  if (!/^\d{4}-\d{2}$/.test(month)) return fail(c, 400, 'Bad month.');
+  const { results } = await q(c.env, `SELECT id, status FROM bookings WHERE kind = 'game' AND status IN ('confirmed', 'cancelled') AND play_date >= ? AND play_date <= ? AND (status = 'cancelled' OR start_at <= ?)`,
+    `${month}-01`, `${month}-31`, now()).all<Row>();
+  const games = await loadBookings(c.env, results.filter((r) => r.status === 'confirmed').map((r) => r.id));
+  const sum = (f: (b: Row) => number) => games.reduce((a, b) => a + f(b), 0);
+  const hourly = new Map<number, number>(), active = new Map<number, { name: string; games: number }>();
+  for (const b of games) {
+    for (let m = b.start_min; m < b.start_min + b.duration_min; m += STEP) hourly.set(Math.floor(m / 60), (hourly.get(Math.floor(m / 60)) ?? 0) + STEP / 60);
+    for (const p of b.players) if (p.user_id && p.status === 'in') active.set(p.user_id, { name: p.name, games: (active.get(p.user_id)?.games ?? 0) + 1 });
+  }
+  return c.json({
+    games: games.length,
+    hours: sum((b) => b.duration_min) / 60,
+    cancelled: results.length - games.length,
+    court: sum((b) => b.court_price - b.discount),
+    extras: sum((b) => b.extras.reduce((a: number, e: Row) => a + e.amount, 0)),
+    unpaid: sum((b) => b.players.reduce((a: number, p: Row) => a + (p.paid || p.status === 'left' ? 0 : p.due), 0)),
+    busiest: [...hourly].map(([h, hrs]) => ({ start_min: h * 60, hours: hrs })).sort((a, b) => b.hours - a.hours).slice(0, 5),
+    players: [...active].map(([id, p]) => ({ id, ...p })).sort((a, b) => b.games - a.games || a.name.localeCompare(b.name)).slice(0, 5),
+  });
 });
 
 app.get('/manage/pending', async (c) => {
   const { results } = await q(c.env, `SELECT id FROM bookings WHERE status = 'held' AND held_until > ? ORDER BY held_until`, now()).all<Row>();
-  return c.json(await Promise.all(results.map((r) => loadBooking(c.env, r.id))));
+  return c.json(await loadBookings(c.env, results.map((r) => r.id)));
 });
 
 app.post('/manage/bookings/:id/confirm', async (c) => {
@@ -940,12 +996,12 @@ app.put('/manage/players/:pid/paid', async (c) => {
 
 app.put('/manage/settings', async (c) => {
   const body = await c.req.json<Record<string, string>>();
-  const allowed = ['hourly_rate', 'racket_price', 'ball_price', 'bkash_number', 'tutorial_ios', 'tutorial_android'];
+  const allowed = ['hourly_rate', 'racket_price', 'ball_price', 'bkash_number', 'club_phone', 'tutorial_ios', 'tutorial_android'];
   const stmts = [];
   for (const [k, v] of Object.entries(body)) {
     if (!allowed.includes(k)) continue;
     const val = String(v).trim();
-    const ok = k === 'bkash_number' ? val === '' || /^01[3-9]\d{8}$/.test(val)
+    const ok = k === 'bkash_number' || k === 'club_phone' ? val === '' || /^01[3-9]\d{8}$/.test(val)
       : k.startsWith('tutorial_') ? val === '' || (/^https:\/\/\S+$/.test(val) && val.length <= 300)
       : /^\d{1,6}$/.test(val);
     if (!ok) return fail(c, 400, `Bad value for ${k}.`);

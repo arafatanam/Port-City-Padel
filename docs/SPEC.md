@@ -21,7 +21,7 @@ Staff access: Club Admin and Court Manager buttons on the opening screen → 6-d
 
 Each role has its own app, with no player screens:
 - **Club Admin:** Events (tournaments), Rankings, Players, Promos. No court screen: tournaments block the court by themselves.
-- **Court Manager:** Court (day view, blocking, every game), Payments (games to finish or collect, from any day), Prices (court, racket, ball, tutorial links), Promos.
+- **Court Manager:** Court (day view, blocking, every game), Payments (games to finish or collect, from any day), Prices (court, racket, ball, club phone, tutorial links), Promos, Report (by month: income, unpaid, busiest hours, most active players; entry fees not included).
 
 Levels: **Beginner → Intermediate → Advanced → Pro**. Player picks their own; Club Admin can change it.
 
@@ -47,6 +47,8 @@ Levels: **Beginner → Intermediate → Advanced → Pro**. Player picks their o
 5. Rackets, balls or anything else are added to the bill: for everyone, or only for chosen players.
 6. **Finish slot** sends every player their share (guests by email; the host is told what guests without email owe). Players pay at the centre: bKash QR code or cash. Nothing is paid in the app.
 7. **Payment done** closes it; players can also be marked paid one by one. If the bill goes up afterwards, whoever owes more is unpaid again.
+
+8. **Booking limit:** a player can host 2 upcoming bookings. One frees up when its game is finished or over (or cancelled). For a third, the app asks them to call the Court Manager, who can book for any member from the Court screen without the limit. Games joined as a player don't count.
 
 ## Open spots ("find a 2nd/3rd/4th")
 - Host opens 1–3 spots, each with a minimum level (e.g. "Intermediate or higher").

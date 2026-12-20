@@ -6,7 +6,7 @@ import Home from './screens/Home.tsx';
 import Book from './screens/Book.tsx';
 import BookingView from './screens/Booking.tsx';
 import { DEPOSITS_ON } from './shared/rules.ts';
-import { Day, Payments, Pending, Prices } from './screens/Manage.tsx';
+import { Day, Payments, Pending, Prices, Report } from './screens/Manage.tsx';
 import { AdminPlayers, AdminPromos, AdminTournaments } from './screens/Admin.tsx';
 import Events, { Rankings } from './screens/Events.tsx';
 import { InstallScreen, NotificationsStep } from './screens/Setup.tsx';
@@ -28,6 +28,7 @@ const TABS: Record<string, Tab[]> = {
     { page: '', label: 'Court', icon: CalIcon }, { page: 'payments', label: 'Payments', icon: CheckIcon },
     ...(DEPOSITS_ON ? [{ page: 'deposits', label: 'Deposits', icon: CheckIcon }] : []),
     { page: 'prices', label: 'Prices', icon: CashIcon }, { page: 'promos', label: 'Promos', icon: TagIcon },
+    { page: 'report', label: 'Report', icon: RankIcon },
   ],
 };
 
@@ -112,6 +113,7 @@ export default function App() {
   } else if (me.role === 'court_manager') {
     if (page === 'payments') [title, screen] = ['Payments', <Payments />];
     else if (page === 'deposits') [title, screen] = ['Deposits', <Pending />];
+    else if (page === 'report') [title, screen] = ['Report', <Report />];
     else if (page === 'prices') [title, screen] = ['Prices', <Prices />];
     else if (page === 'promos') [title, screen] = ['Promo codes', <AdminPromos />];
     else if (page === 'profile') [title, screen] = ['Your profile', profile];

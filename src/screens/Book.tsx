@@ -4,11 +4,11 @@ import { Lengths, TimePick, range, type Slot } from './TimePick.tsx';
 import { Avatar, Back, LevelPick, LevelRow, Loading } from '../ui.tsx';
 import { dayLabel } from './Home.tsx';
 import {
-  LEVELS, MAX_PLAYERS, MIN_DURATION, OPEN_MINUTES, HOLD_MINUTES, SPOT_CLOSE_MINUTES, addDays, todayPlayDate, freeStarts, clock, hours, courtPrice,
+  LEVELS, MAX_PLAYERS, MAX_UPCOMING, MIN_DURATION, OPEN_MINUTES, HOLD_MINUTES, SPOT_CLOSE_MINUTES, addDays, todayPlayDate, freeStarts, clock, hours, courtPrice,
   deposit, discountFor, splitEven, startAt, taka, type Busy,
 } from '../shared/rules.ts';
 
-type Other = { user_id?: number; guest_name?: string; name: string; level: number; photo_at?: number };
+export type Other = { user_id?: number; guest_name?: string; name: string; level: number; photo_at?: number };
 type Promo = { code: string; kind: 'percent' | 'fixed'; value: number };
 
 export function DayPicker({ date, onPick, days = 14 }: { date: string; onPick: (d: string) => void; days?: number }) {
@@ -44,8 +44,33 @@ export function SlotGrid({ date, dur, busy, value, onPick, onFull }: {
   );
 }
 
+type Mine = { host_id: number; status: string; held_until: number | null; finished_at: number | null; start_at: number; duration_min: number };
+
+/** Players with 2 games waiting are asked to call; everyone else gets the booking steps. */
+export default function Book(props: Parameters<typeof Steps>[0]) {
+  const [mine] = useGet<Mine[]>('/bookings/mine');
+  const [settings] = useGet<Record<string, string>>('/settings');
+  const [first, setFirst] = useState<boolean>(); // decided once, so a booking being sent isn't swapped for the limit screen
+  const upcoming = mine?.filter((b) => b.host_id === props.me.id && !b.finished_at && b.start_at + b.duration_min * 60_000 > Date.now()
+    && (b.status === 'confirmed' || (b.held_until ?? 0) > Date.now())).length;
+  useEffect(() => { if (upcoming !== undefined) setFirst(upcoming >= MAX_UPCOMING); }, [upcoming, props.step]);
+  if (upcoming === undefined || first === undefined) return <Loading rows={3} />;
+  if (!first) return <Steps {...props} />;
+  const phone = settings?.club_phone;
+  return (
+    <>
+      <h1>You have {MAX_UPCOMING} bookings</h1>
+      <div className="card">
+        <p style={{ margin: 0 }}>You can book again in the app after one of your games is played. Want another slot before that? Call the Court Manager and they'll book it for you.</p>
+        {phone ? <a className="btn" href={`tel:${phone}`}>Call {phone}</a> : <span className="muted">Ask at the centre for the Court Manager's number.</span>}
+        <a className="btn ghost" href="#/">See your games</a>
+      </div>
+    </>
+  );
+}
+
 /** Three short steps: when, who, check and book. The step is in the address, so the phone's back gesture works. */
-export default function Book({ me, step, onBooked, onPaying }: { me: Me; step?: string; onBooked: () => void; onPaying: (p: boolean) => void }) {
+function Steps({ me, step, onBooked, onPaying }: { me: Me; step?: string; onBooked: () => void; onPaying: (p: boolean) => void }) {
   const [date, setDate] = useState(() => (freeStarts(todayPlayDate(), MIN_DURATION, []).length ? todayPlayDate() : addDays(todayPlayDate(), 1)));
   const [slot, setSlot] = useState<Slot | null>(null);
   const [waitFor, setWaitFor] = useState<Slot | null>(null);
@@ -270,7 +295,7 @@ function GuestInvites({ names, onClose, onBook }: { names: string[]; onClose: ()
   );
 }
 
-function PlayerRow({ name, id, photo, label, level, tag, onRemove }: { name: string; id?: number; photo?: number; label?: string; level: number; tag: string; onRemove?: () => void }) {
+export function PlayerRow({ name, id, photo, label, level, tag, onRemove }: { name: string; id?: number; photo?: number; label?: string; level: number; tag: string; onRemove?: () => void }) {
   return (
     <div className="row" style={{ padding: '6px 0' }}>
       <Avatar name={name} id={id} photo={photo} />
@@ -310,7 +335,7 @@ export function MemberSearch({ taken = [], onPick, placeholder = 'Type a name' }
   );
 }
 
-function AddPlayer({ taken, onAdd }: { taken: number[]; onAdd: (o: Other) => void }) {
+export function AddPlayer({ taken, onAdd }: { taken: number[]; onAdd: (o: Other) => void }) {
   const [mode, setMode] = useState<'member' | 'guest'>('member');
   const [guest, setGuest] = useState('');
   const [level, setLevel] = useState(1);

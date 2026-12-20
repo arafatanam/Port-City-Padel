@@ -16,6 +16,7 @@ export const SPOT_CLOSE_MINUTES = 30; // open spots stop taking players 30 min b
 export const REMINDER_MINUTES = 120;
 export const CALL_MINUTES = 30; // the Court Manager calls the host this long before the game
 export const BOOK_AHEAD_DAYS = 30;
+export const MAX_UPCOMING = 2; // bookings a player can have waiting; for more they call the Court Manager
 
 const MIN = 60_000;
 export const canDropFree = (start: number, now = Date.now()) => start - now >= FREE_DROP_MINUTES * MIN;
