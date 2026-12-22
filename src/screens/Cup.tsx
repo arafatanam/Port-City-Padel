@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ApiError, api } from '../api.ts';
 import { ask } from '../ui.tsx';
-import { drawAllowed, finalTable, parseScore, pointsIn, readScore, sideIds, standings, SCORINGS, TYPES, type Cup, type Match, type Standing } from '../shared/tournament.ts';
+import { drawAllowed, finalTable, needsTiebreak, parseScore, readScore, readScoring, scoringName, sideIds, standings, tiebreakOf, TYPES, type Cup, type Match, type Standing } from '../shared/tournament.ts';
 import { LEVELS } from '../shared/rules.ts';
 import { dayLabel } from './Home.tsx';
 import { range } from './TimePick.tsx';
@@ -11,7 +11,7 @@ import { range } from './TimePick.tsx';
 export type Tournament = Cup & {
   id: number; name: string; play_date: string; dates: string[]; start_min: number; duration_min: number; format: 'pairs' | 'singles';
   min_level: number; max_level: number; entry_fee: number; max_entries: number; details: string; started_at: number | null;
-  status: 'open' | 'closed' | 'finished' | 'cancelled'; entries?: number; my_entry?: number | null;
+  status: 'open' | 'closed' | 'finished' | 'cancelled'; entries?: number; my_entry?: number | null; rank_pts: string;
 };
 export type Entry = { id: number; user_id: number; partner_id: number | null; paid: number; place: number | null; points: number; sex: string | null; name: string; level: number; partner: string | null; photo_at: number };
 export type CupMatch = Match & { id: number };
@@ -43,11 +43,12 @@ const isMine = (t: TournamentFull, me: number | undefined, ids: number[]) =>
 // ---------- one match ----------
 
 function Side({ t, m, side, score }: { t: TournamentFull; m: Match; side: 'a' | 'b'; score: [number, number][] }) {
-  const names = namesOf(t, sideIds(m, side)), i = side === 'a' ? 0 : 1;
+  const names = namesOf(t, sideIds(m, side)), i = side === 'a' ? 0 : 1, tb = tiebreakOf(m.score);
   return (
     <span className="side" data-won={m.winner === side || undefined}>
       {names.length ? <Names names={names} /> : <span className="muted">To be decided</span>}
       {score.map((s, n) => <b key={n} className="num" data-lost={s[i] < s[1 - i] || undefined}>{s[i]}</b>)}
+      {tb && <b className="num tb" title="Tiebreak" data-lost={tb[i] < tb[1 - i] || undefined}>{tb[i]}</b>}
       {m.winner && !score.length && <b className="num wide">{m.winner === side ? 'Won' : '–'}</b>}
     </span>
   );
@@ -85,16 +86,15 @@ function Section({ title, list, first, render }: { title: string; list: CupMatch
 
 function Table({ t, rows, title, me, through = 0 }: { t: TournamentFull; rows: Standing[]; title?: string; me?: number; through?: number }) {
   const pts = (n: number) => (Number.isInteger(n) ? n : n.toFixed(1));
-  const wins = !['americano', 'mexicano', 'mixed', 'box'].includes(t.type);
   return (
     <section className="card table" aria-label={title ?? 'Table'}>
       {title && <h2>{title}</h2>}
       <table>
-        <thead><tr><th scope="col">#</th><th scope="col">{t.format === 'pairs' ? 'Pair' : 'Player'}</th><th scope="col"><abbr title="Matches played">P</abbr></th>{!wins && <th scope="col"><abbr title="Matches won">W</abbr></th>}<th scope="col"><abbr title={pointsIn(t.scoring) ? 'Points won minus lost' : 'Games won minus lost'}>+/−</abbr></th><th scope="col">{wins ? 'Won' : 'Pts'}</th></tr></thead>
+        <thead><tr><th scope="col">#</th><th scope="col">{t.format === 'pairs' ? 'Pair' : 'Player'}</th><th scope="col"><abbr title="Matches played">P</abbr></th><th scope="col"><abbr title="Matches won">W</abbr></th><th scope="col"><abbr title={readScoring(t.scoring)?.race ? 'Points won minus lost' : 'Games won minus lost'}>+/−</abbr></th><th scope="col"><abbr title="Table points">Pts</abbr></th></tr></thead>
         <tbody>
           {rows.map((r, i) => (
             <tr key={r.id} data-me={isMine(t, me, [r.id]) || undefined} data-through={i < through || undefined}>
-              <td>{i + 1}</td><td><Names names={namesOf(t, [r.id])} /></td><td>{r.played}</td>{!wins && <td>{r.won}</td>}<td>{r.diff > 0 ? `+${r.diff}` : r.diff}</td><td><b>{pts(r.pts)}</b></td>
+              <td>{i + 1}</td><td><Names names={namesOf(t, [r.id])} /></td><td>{r.played}</td><td>{r.won}</td><td>{r.diff > 0 ? `+${r.diff}` : r.diff}</td><td><b>{pts(r.pts)}</b></td>
             </tr>
           ))}
         </tbody>
@@ -106,9 +106,7 @@ function Table({ t, rows, title, me, through = 0 }: { t: TournamentFull; rows: S
 function Tables({ t, me }: { t: TournamentFull; me?: number }) {
   const rows = t.status === 'finished' ? finalTable(t, t.entries, t.matches) : standings(t, t.entries, t.matches);
   const by = (g: number) => rows.filter((r) => r.grp === g);
-  if (t.type === 'kingqueen') return <><Table t={t} me={me} rows={by(0)} title="Kings" /><Table t={t} me={me} rows={by(1)} title="Queens" /></>;
   if (t.type === 'groups') return <>{Array.from({ length: t.groups ?? 0 }, (_, g) => <Table key={g} t={t} me={me} rows={by(g)} title={`Group ${'ABCDEFGH'[g]}`} through={2} />)}<p className="muted small" style={{ margin: 0 }}>The first two of each group go to the knockout.</p></>;
-  if (t.type === 'box') return <>{[...new Set(rows.map((r) => r.grp!))].map((g) => <Table key={g} t={t} me={me} rows={by(g)} title={`Box ${g + 1}`} />)}</>;
   return <Table t={t} me={me} rows={rows} />;
 }
 
@@ -193,26 +191,37 @@ export function CupBoard({ t, me, admin, reload, extra }: { t: TournamentFull; m
 
 // ---------- score sheet ----------
 
-/** Tap a side, tap a number. Points formats fill in the other side by themselves. */
+/** Tap a box, tap a number. Points formats fill in the other side by themselves. */
 function ScoreSheet({ t, m, onClose, onSaved }: { t: TournamentFull; m: CupMatch; onClose: () => void; onSaved: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
-  const total = pointsIn(t.scoring), old = parseScore(m.score), best = t.scoring === '3sets' ? 3 : 1;
-  const [cells, setCells] = useState<(number | null)[]>(() => Array.from({ length: best * 2 }, (_, i) => old[i >> 1]?.[i % 2] ?? null)); // a1 b1 a2 b2 a3 b3
+  const x = readScoring(t.scoring)!, total = x.race, canDraw = drawAllowed(t.type, m.key), tbOld = tiebreakOf(m.score);
+  const old = [...parseScore(m.score), ...(tbOld ? [tbOld] : [])];
+  const pairs = x.sets > 1 ? 3 : 1; // 2 sets: the third pair is a tiebreak, only when needed
+  const [cells, setCells] = useState<(number | null)[]>(() => Array.from({ length: pairs * 2 }, (_, i) => old[i >> 1]?.[i % 2] ?? null)); // a1 b1 a2 b2 a3 b3
   const [at, setAt] = useState(0);
   const [walk, setWalk] = useState<'a' | 'b' | 'pick' | null>(m.winner && m.winner !== 'd' && !old.length ? m.winner : null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   useEffect(() => { ref.current!.showModal(); ref.current!.focus(); }, []);
 
-  const set = (n: number): [number | null, number | null] => [cells[n * 2], cells[n * 2 + 1]];
-  const setsIn = (c: typeof cells) => (best === 1 ? 1 : c.slice(0, 4).every((x) => x !== null) && Math.sign(c[0]! - c[1]!) === -Math.sign(c[2]! - c[3]!) && c[0] !== c[1] ? 3 : 2); // third set only at one set each
-  const shown = setsIn(cells);
-  const filled = cells.slice(0, shown * 2);
-  const full = filled.every((x) => x !== null);
-  const read = full ? readScore(t.scoring, Array.from({ length: shown }, (_, n) => set(n) as [number, number]), drawAllowed(t.type, m.key)) : null;
+  const set = (c: typeof cells, n: number): [number | null, number | null] => [c[n * 2], c[n * 2 + 1]];
+  const shownIn = (c: typeof cells) => {
+    if (pairs === 1) return 1;
+    const [s1, s2] = [set(c, 0), set(c, 1)];
+    if (![...s1, ...s2].every((v) => v !== null)) return 2;
+    const two = [s1, s2] as [number, number][];
+    if (x.sets === 3) return Math.sign(two[0][0] - two[0][1]) === -Math.sign(two[1][0] - two[1][1]) && two[0][0] !== two[0][1] ? 3 : 2;
+    return needsTiebreak(t.scoring, two, canDraw) ? 3 : 2;
+  };
+  const shown = shownIn(cells), tbCell = (i: number) => x.sets === 2 && i >= 4;
+  const sets = Array.from({ length: shown }, (_, n) => set(cells, n));
+  const full = sets.every((p) => p.every((v) => v !== null));
+  const read = full ? readScore(t.scoring, sets as [number, number][], canDraw) : null;
   const ok = read && typeof read !== 'string' ? read : null;
   const a = namesOf(t, sideIds(m, 'a')), b = namesOf(t, sideIds(m, 'b'));
   const winner = walk ? (walk === 'pick' ? null : walk) : ok?.winner;
+  const keys = total ? total + 1 : tbCell(at) ? 16 : x.games + 2;
+  const label = (n: number) => (total ? 'Points' : x.sets === 2 && n === 2 ? 'Tiebreak' : `Set ${n + 1}`);
 
   function tap(n: number) {
     setErr('');
@@ -220,7 +229,7 @@ function ScoreSheet({ t, m, onClose, onSaved }: { t: TournamentFull; m: CupMatch
     next[at] = n;
     if (total) next[1 - at] = total - n;
     setCells(next);
-    if (!total) { const free = next.slice(0, setsIn(next) * 2).findIndex((x, i) => i > at && x === null); if (free >= 0) setAt(free); }
+    if (!total) { const free = next.slice(0, shownIn(next) * 2).findIndex((v, i) => i > at && v === null); if (free >= 0) setAt(free); }
   }
   async function save(body: object, force = false): Promise<void> {
     setBusy(true); setErr('');
@@ -238,26 +247,27 @@ function ScoreSheet({ t, m, onClose, onSaved }: { t: TournamentFull; m: CupMatch
       {walk ? <button type="button" className="chip" aria-pressed={walk === 'ab'[side]} onClick={() => setWalk('ab'[side] as 'a' | 'b')}>Won</button>
         : Array.from({ length: shown }, (_, n) => {
           const i = n * 2 + side;
-          return <button type="button" key={n} className="cell" aria-pressed={at === i} aria-label={`${names.join(' and ')}, ${total ? 'points' : `set ${n + 1}`}: ${cells[i] ?? 'empty'}`} onClick={() => setAt(i)}>{cells[i] ?? ''}</button>;
+          return <button type="button" key={n} className="cell" data-tb={tbCell(i) || undefined} aria-pressed={at === i} aria-label={`${names.join(' and ')}, ${label(n).toLowerCase()}: ${cells[i] ?? 'empty'}`} onClick={() => setAt(i)}>{cells[i] ?? ''}</button>;
         })}
     </div>
   );
   return (
     <dialog ref={ref} tabIndex={-1} className="sheet score" aria-label="Score" onClose={onClose} onClick={(e) => { if (e.target === ref.current) ref.current!.close(); }}>
       <div className="between"><h2>{m.label || 'Score'}</h2><button type="button" className="btn ghost small" onClick={() => ref.current!.close()}>Close</button></div>
+      {!walk && shown > 1 && <div className="side cols" aria-hidden="true"><span className="names" />{sets.map((_, n) => <span key={n}>{label(n).replace('Tiebreak', 'TB')}</span>)}</div>}
       {row(0, a)}
       <span className="vs">vs</span>
       {row(1, b)}
       {!walk && (
-        <div className="keys" style={{ gridTemplateColumns: `repeat(${total > 24 ? 7 : total > 16 ? 5 : total ? 5 : 4}, minmax(0, 1fr))` }} role="group" aria-label="Number">
-          {Array.from({ length: (total || 7) + 1 }, (_, n) => <button type="button" key={n} className="chip" aria-pressed={cells[at] === n} onClick={() => tap(n)}>{n}</button>)}
+        <div className="keys" style={{ gridTemplateColumns: `repeat(${keys > 25 ? 7 : keys > 16 ? 5 : 4}, minmax(0, 1fr))` }} role="group" aria-label="Number">
+          {Array.from({ length: keys }, (_, n) => <button type="button" key={n} className="chip" aria-pressed={cells[at] === n} onClick={() => tap(n)}>{n}</button>)}
         </div>
       )}
       <p className={err || typeof read === 'string' ? 'error' : 'muted'} role="status" style={{ margin: 0, textAlign: 'center' }}>
         {err || (typeof read === 'string' ? read : winner === 'd' ? 'A draw.' : winner ? <b style={{ color: 'var(--primary)' }}>{(winner === 'a' ? a : b).join(' & ')} won</b>
-          : walk ? 'Who goes through?' : total ? `Tap the points of the marked side. Both add up to ${total}.` : 'Tap the games each side won.')}
+          : walk ? 'Who goes through?' : total ? `Tap the points of the marked side. Both add up to ${total}.` : shown === 3 && x.sets === 2 ? 'One set each and level on games. Enter the tiebreak.' : 'Tap a box, then the games won.')}
       </p>
-      <button type="button" className="btn" disabled={busy || !winner} onClick={() => save(walk ? { walkover: walk } : { sets: Array.from({ length: shown }, (_, n) => set(n)) })}>Save score</button>
+      <button type="button" className="btn" disabled={busy || !winner} onClick={() => save(walk ? { walkover: walk } : { sets })}>Save score</button>
       <div className="row">
         <button type="button" className="btn ghost small" style={{ flex: 1 }} onClick={() => { setErr(''); setWalk(walk ? null : 'pick'); }}>{walk ? 'Enter a score' : "A side didn't play"}</button>
         {m.winner && <button type="button" className="btn danger small" style={{ flex: 1 }} disabled={busy} onClick={() => save({})}>Clear score</button>}
@@ -267,4 +277,7 @@ function ScoreSheet({ t, m, onClose, onSaved }: { t: TournamentFull; m: CupMatch
   );
 }
 
-export const cupFacts = (t: Pick<Tournament, 'type' | 'scoring' | 'format' | 'started_at'>) => [TYPES[t.type].name, TYPES[t.type].solo ? !t.started_at && 'Sign up alone' : t.format === 'pairs' ? 'Pairs' : 'Singles', SCORINGS[t.scoring]];
+export const cupFacts = (t: Pick<Tournament, 'type' | 'scoring' | 'format' | 'started_at' | 'table_mode' | 'win_pts'>) => [
+  TYPES[t.type].name, TYPES[t.type].solo ? !t.started_at && 'Sign up alone' : t.format === 'pairs' ? 'Pairs' : 'Singles', scoringName(t.scoring),
+  t.table_mode === 'score' ? `Every ${readScoring(t.scoring)?.race ? 'point' : 'game'} counts` : `${t.win_pts} pts a win`,
+];

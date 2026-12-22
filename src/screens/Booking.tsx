@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api, useGet, type Booking, type Me } from '../api.ts';
-import { Avatar, LevelRow, Loading, ask, go } from '../ui.tsx';
+import { Avatar, LevelRow, Loading, ask, go, Bits } from '../ui.tsx';
 import { dayLabel } from './Home.tsx';
 import { DayPicker, SlotGrid } from './Book.tsx';
 import {
@@ -82,7 +82,7 @@ export function BookingBody({ b, me, staff, reload, settings }: {
     <>
       <section className="hero">
         <div className="between"><StatusBadge b={b} /><span className="muted small">#{b.id}</span></div>
-        <h1>{dayLabel(b.play_date)} · {clock(b.start_min)}</h1>
+        <h1><Bits parts={[dayLabel(b.play_date), clock(b.start_min)]} /></h1>
         <span className="muted" style={{ color: '#b9c6da' }}>to {clock(b.start_min + b.duration_min)} · {hours(b.duration_min)} · O2 Padel</span>
         {b.status === 'held' && !staff && (
           <span className="small" style={{ color: '#ffd98a' }}>The Court Manager is checking the bKash deposit. If it isn't confirmed by {new Date(b.held_until!).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}, the slot is released.</span>
@@ -103,9 +103,9 @@ export function BookingBody({ b, me, staff, reload, settings }: {
           </div>
           {!b.coming && (
             <>
-              <span className="muted">Call {host.name} about 30 minutes before the game.</span>
+              <span className="muted">Call {host.name} on {host.phone} about 30 minutes before the game.</span>
               <div className="row">
-                <a className="btn ghost" href={`tel:${host.phone}`}>Call {host.phone}</a>
+                <a className="btn ghost" href={`tel:${host.phone}`}>Call</a>
                 <a className="btn ghost" style={{ width: 'auto' }} href={`sms:${host.phone}?body=${encodeURIComponent(`Port City Padel: are you coming for your ${clock(b.start_min)} game today? Please reply YES or NO.`)}`}>Text</a>
               </div>
               <div className="row">

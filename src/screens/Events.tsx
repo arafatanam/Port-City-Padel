@@ -56,7 +56,8 @@ function TournamentDetail({ id, me, onClose }: { id: number; me: Me; onClose: ()
     <section className="stack" style={{ gap: 14 }}>
       <Back onClick={onClose} label="All tournaments" />
       <div className="hero cup">
-        <div className="between"><h1>{t.name}</h1>{stateBadge(t)}</div>
+        <span>{stateBadge(t)}</span>
+        <h1>{t.name}</h1>
         <Meta items={[...cupFacts(t), levelRange(t), t.entry_fee ? `${taka(t.entry_fee)}${t.format === 'pairs' ? ' per pair' : ''}` : 'Free entry']} />
         <Meta items={whenItems(t)} />
         {!t.started_at && t.type !== 'custom' && <span className="small">{TYPES[t.type].about}</span>}
@@ -125,29 +126,50 @@ export function PartnerPick({ value, onChange, taken }: { value: Partner; onChan
 
 type Rank = { id: number; name: string; level: number; points: number; wins: number; played: number };
 
-export function Rankings({ me }: { me: Me }) {
-  const [list] = useGet<Rank[]>('/rankings');
+/** By level, or everyone together. The Club Admin can type in anyone's points, e.g. from the club's other software. */
+export function Rankings({ me, admin }: { me: Me; admin?: boolean }) {
+  const [list, load] = useGet<Rank[]>('/rankings');
+  const [view, setView] = useState<'level' | 'all'>('level');
+  const [edit, setEdit] = useState<number | null>(null);
   if (!list) return <Loading />;
-  if (!list.length) return <div className="card empty">Rankings start after the first tournament. Points come from tournament results.</div>;
+  const row = (r: Rank, i: number, level: boolean) => (
+    <div key={r.id} className="rank" data-me={r.id === me.id || undefined}>
+      <button type="button" className="row" disabled={!admin} aria-expanded={admin ? edit === r.id : undefined} onClick={() => setEdit(edit === r.id ? null : r.id)}>
+        <span className="head" data-top={i === 0 || undefined}>{i + 1}</span>
+        <span style={{ flex: 1, minWidth: 0 }}><b className="line">{r.name}</b><span className="muted small line">{level ? `${r.played} played · ${r.wins} won` : LEVELS[r.level - 1]}</span></span>
+        <b className="nowrap">{r.points} pts</b>
+      </button>
+      {admin && edit === r.id && <PointsEdit id={r.id} points={r.points} onSaved={() => { setEdit(null); load(); }} />}
+    </div>
+  );
   return (
     <>
-      {[4, 3, 2, 1].map((lvl) => {
-        const rows = list.filter((r) => r.level === lvl);
-        if (!rows.length) return null;
-        return (
-          <section key={lvl} className="card" aria-label={`${LEVELS[lvl - 1]} rankings`}>
-            <h2>{LEVELS[lvl - 1]}</h2>
-            {rows.map((r, i) => (
-              <div key={r.id} className="row" style={{ background: r.id === me.id ? 'var(--tint)' : undefined, borderRadius: 12, padding: 6 }}>
-                <span className="head" style={{ width: 32, fontSize: 22, color: i === 0 ? 'var(--primary)' : undefined }}>{i + 1}</span>
-                <span style={{ flex: 1, minWidth: 0 }}><b className="line">{r.name}</b><span className="muted small">{r.played} played · {r.wins} won</span></span>
-                <b style={{ whiteSpace: 'nowrap' }}>{r.points} pts</b>
-              </div>
-            ))}
-          </section>
-        );
-      })}
-      <p className="muted small" style={{ margin: 0 }}>Points from tournaments: winner 100, runner-up 60, 3rd 40, 4th 20, everyone else 10.</p>
+      <div className="seg wide" role="group" aria-label="Ranking">
+        <button aria-pressed={view === 'level'} onClick={() => setView('level')}>By level</button>
+        <button aria-pressed={view === 'all'} onClick={() => setView('all')}>Overall</button>
+      </div>
+      {!list.length ? <div className="card empty">No ranking points yet. {admin ? 'Give a player points from Players, or finish a tournament.' : 'Points come from tournaments.'}</div>
+        : view === 'all' ? <section className="card" aria-label="Overall ranking">{list.map((r, i) => row(r, i, false))}</section>
+        : [4, 3, 2, 1].map((lvl) => {
+          const rows = list.filter((r) => r.level === lvl);
+          return rows.length > 0 && <section key={lvl} className="card" aria-label={`${LEVELS[lvl - 1]} ranking`}><h2>{LEVELS[lvl - 1]}</h2>{rows.map((r, i) => row(r, i, true))}</section>;
+        })}
+      {admin && list.length > 0 && <p className="muted small" style={{ margin: 0 }}>Tap a player to change their points.</p>}
     </>
+  );
+}
+
+/** Ranking points as a total. Later tournaments still add on top. */
+export function PointsEdit({ id, points, onSaved }: { id: number; points: number; onSaved: () => void }) {
+  const [v, setV] = useState(String(points));
+  const [err, setErr] = useState('');
+  return (
+    <div className="stack reveal">
+      <div className="row">
+        <input className="input" inputMode="numeric" aria-label="Ranking points" style={{ flex: 1, minWidth: 0 }} value={v} onChange={(e) => setV(e.target.value.replace(/\D/g, '').slice(0, 7))} />
+        <button type="button" className="btn small" style={{ minHeight: 52 }} disabled={v === '' || Number(v) === points} onClick={() => api(`/admin/players/${id}`, { method: 'PUT', body: { points: Number(v) } }).then(onSaved).catch((e) => setErr(e.message))}>Save</button>
+      </div>
+      {err && <p className="error" role="alert">{err}</p>}
+    </div>
   );
 }

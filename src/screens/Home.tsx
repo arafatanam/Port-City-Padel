@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { api, useGet, type Me } from '../api.ts';
-import { Loading, go } from '../ui.tsx';
+import { Loading, go, Bits } from '../ui.tsx';
 import { NotificationsCard } from './Setup.tsx';
 import { LEVELS, MAX_PLAYERS, clock, hours, taka } from '../shared/rules.ts';
 
@@ -44,8 +44,8 @@ export default function Home({ me }: { me: Me }) {
         ) : live.map((r) => (
           <a key={r.id} href={`#/b/${r.id}`} className="card" style={{ textDecoration: 'none', color: 'inherit' }}>
             <div className="between">
-              <span className="head" style={{ fontSize: 24 }}>{dayLabel(r.play_date)} · {clock(r.start_min)}</span>
-              {r.finished_at ? <span className="badge warn">Finished · pay now</span> : r.status === 'held' ? <span className="badge warn">Deposit check</span> : <span className="badge lime">Confirmed</span>}
+              <span className="head" style={{ fontSize: 24 }}><Bits parts={[dayLabel(r.play_date), clock(r.start_min)]} /></span>
+              {r.finished_at ? <span className="badge warn">Pay now</span> : r.status === 'held' ? <span className="badge warn">Deposit check</span> : <span className="badge lime">Confirmed</span>}
             </div>
             <span className="muted">
               {hours(r.duration_min)}{r.host_id === me.id ? ' · You are the host' : ''}
@@ -63,7 +63,7 @@ export default function Home({ me }: { me: Me }) {
         ) : spots.map((s) => (
           <div key={s.id} className="card">
             <div className="between">
-              <span className="head" style={{ fontSize: 24 }}>{dayLabel(s.play_date)} · {clock(s.start_min)}</span>
+              <span className="head" style={{ fontSize: 24 }}><Bits parts={[dayLabel(s.play_date), clock(s.start_min)]} /></span>
               <span className="badge blue">{LEVELS[s.min_level - 1]}+</span>
             </div>
             <span className="muted">{hours(s.duration_min)} · {s.host_name} has {s.players} of {MAX_PLAYERS} · about {taka(Math.round((s.court_price - s.discount) / MAX_PLAYERS))} each</span>
@@ -81,7 +81,7 @@ export default function Home({ me }: { me: Me }) {
           {waits.map((w) => (
             <div key={w.id} className="card" style={{ flexDirection: 'row', alignItems: 'center' }}>
               <span style={{ flex: 1 }}>
-                <b>{dayLabel(w.play_date)} · {clock(w.start_min)}</b><br />
+                <b><Bits parts={[dayLabel(w.play_date), clock(w.start_min)]} /></b><br />
                 <span className="muted small">{hours(w.duration_min)} · {w.notified ? 'It freed up! Book it fast.' : "We'll notify you if it frees up."}</span>
               </span>
               <button className="btn ghost small" onClick={() => api(`/waitlist/${w.id}`, { method: 'DELETE' }).then(loadWaits)}>Remove</button>

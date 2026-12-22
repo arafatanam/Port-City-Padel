@@ -48,6 +48,7 @@ export default function App() {
   const [notifAsked, setNotifAsked] = useState(flag('notifAsked'));
   const [update, setUpdate] = useState(false);
   const [paying, setPaying] = useState(false);
+  const [fresh, setFresh] = useState(0); // tapping the tab you're on goes back to its first screen
   // Re-register this device for push on every start (subscriptions can change).
   useEffect(() => { if (me?.id) syncPush().catch(() => {}); }, [me?.id]);
 
@@ -106,8 +107,8 @@ export default function App() {
   const profile = <Profile me={me} onDone={reload} onLogout={leave} />;
   let title: string | undefined, screen;
   if (me.role === 'club_admin') {
-    if (page === 'rankings') [title, screen] = ['Rankings', <Rankings me={me} />];
-    else if (page === 'players') [title, screen] = ['Players', <AdminPlayers me={me} />];
+    if (page === 'rankings') [title, screen] = ['Rankings', <Rankings me={me} admin />];
+    else if (page === 'players') [title, screen] = ['Players', <AdminPlayers />];
     else if (page === 'promos') [title, screen] = ['Promo codes', <AdminPromos />];
     else if (page === 'profile') [title, screen] = ['Your profile', profile];
     else [title, screen] = ['Tournaments', <AdminTournaments />];
@@ -129,10 +130,10 @@ export default function App() {
   const active = known >= 0 ? known : page === 'profile' ? -1 : 0;
   return (
     <>
-      <Shell key="app" me={me} page={page === 'b' ? hash : page} title={title} tabs={
+      <Shell key="app" me={me} page={`${page === 'b' ? hash : page}:${fresh}`} title={title} tabs={
         <nav className="tabs" aria-label="Main" style={{ '--n': tabs.length, '--i': active } as React.CSSProperties}>
           {tabs.map((t, i) => (
-            <a key={t.page} href={`#/${t.page}`} aria-current={i === active ? 'page' : undefined}><t.icon />{t.label}</a>
+            <a key={t.page} href={`#/${t.page}`} aria-current={i === active ? 'page' : undefined} onClick={() => { if (t.page === page) setFresh(fresh + 1); }}><t.icon />{t.label}</a>
           ))}
           <i data-on={active >= 0} aria-hidden="true" />
         </nav>

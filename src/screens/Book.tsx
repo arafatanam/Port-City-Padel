@@ -186,7 +186,7 @@ function Steps({ me, step, onBooked, onPaying }: { me: Me; step?: string; onBook
 
       {at === 'players' && (
         <>
-          <Back onClick={() => history.back()} />
+          <Back steps onClick={() => history.back()} />
           <h1>Who's playing?</h1>
           <div className="card" style={{ gap: 4 }}>
             <PlayerRow name={me.name} id={me.id} photo={me.photo_at} label={`${me.name} (you)`} level={me.level} tag="Host" />
@@ -217,7 +217,7 @@ function Steps({ me, step, onBooked, onPaying }: { me: Me; step?: string; onBook
 
       {at === 'pay' && slot && (
         <>
-          <Back onClick={() => history.back()} />
+          <Back steps onClick={() => history.back()} />
           <h1>{dep ? 'Pay the deposit' : 'Check and book'}</h1>
           <section className="card" aria-label="Summary">
             <div className="lines">

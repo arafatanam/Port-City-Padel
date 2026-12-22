@@ -6,7 +6,7 @@ import {
   canReschedule, freeStarts, clock, hours, taka, todayPlayDate,
 } from '../src/shared/rules.ts';
 import { DEMO_EMAIL, addDemo, drawStatements, removeDemo } from './demo.ts';
-import { TYPES, canFinish, cantStart, drawAllowed, finalTable, gamesOptions, groupOptions, plan, pointsForPlace, RANKING_POINTS, readScore, sameSides, scoringsFor, type Cup, type CupType, type Entrant, type Match, type Scoring } from '../src/shared/tournament.ts';
+import { TYPES, canFinish, cantStart, drawAllowed, finalTable, gamesOptions, groupOptions, plan, pointsForPlace, readScore, readScoring, sameSides, type Cup, type CupType, type Entrant, type Match, type Scoring } from '../src/shared/tournament.ts';
 import { sendPush, pushHostAllowed } from './push.ts';
 
 type Env = {
@@ -748,7 +748,7 @@ app.get('/tournaments', async (c) => {
   return c.json(results.map((t) => ({ ...t, dates: datesOf(t) })));
 });
 
-const cupOf = (t: Row): Cup => ({ type: t.type, scoring: t.scoring, games: t.games, groups: t.groups, third: t.third });
+const cupOf = (t: Row): Cup => ({ type: t.type, scoring: t.scoring, games: t.games, groups: t.groups, third: t.third, table_mode: t.table_mode, win_pts: t.win_pts, draw_pts: t.draw_pts, loss_pts: t.loss_pts });
 const cupMatches = async (env: Env, tid: number) =>
   (await q(env, 'SELECT id, key, label, round, grp, a1, a2, b1, b2, score, winner FROM tournament_matches WHERE tournament_id = ? ORDER BY pos', tid).all<Match & { id: number }>()).results;
 const cupEntrants = async (env: Env, tid: number) =>
@@ -813,12 +813,14 @@ app.delete('/tournaments/:id/enter', async (c) => {
   return c.json({ ok: true });
 });
 
+// Tournament points plus what the Club Admin typed in. The app groups them by level, or shows everyone together.
+const RANK_POINTS = `SELECT uid, SUM(points) AS points, SUM(place = 1) AS wins, COUNT(*) AS played
+  FROM (SELECT user_id AS uid, points, place FROM tournament_entries UNION ALL SELECT partner_id, points, place FROM tournament_entries WHERE partner_id IS NOT NULL) GROUP BY uid`;
 app.get('/rankings', async (c) => {
   const { results } = await c.env.DB.prepare(
-    `SELECT u.id, u.name, u.level, SUM(x.points) AS points, SUM(x.place = 1) AS wins, COUNT(*) AS played
-     FROM (SELECT user_id AS uid, points, place FROM tournament_entries
-           UNION ALL SELECT partner_id, points, place FROM tournament_entries WHERE partner_id IS NOT NULL) x
-     JOIN users u ON u.id = x.uid GROUP BY u.id HAVING SUM(x.points) > 0 ORDER BY u.level DESC, points DESC, u.name`).all();
+    `SELECT u.id, u.name, u.level, COALESCE(x.points, 0) + u.rank_adjust AS points, COALESCE(x.wins, 0) AS wins, COALESCE(x.played, 0) AS played
+     FROM users u LEFT JOIN (${RANK_POINTS}) x ON x.uid = u.id
+     WHERE u.role = 'player' AND u.name != '' AND COALESCE(x.points, 0) + u.rank_adjust > 0 ORDER BY points DESC, u.name`).all();
   return c.json(results);
 });
 
@@ -1094,23 +1096,29 @@ app.use('/admin/*', async (c, next) => {
   await next();
 });
 
+// Players only, A to Z. Staff are not listed.
 app.get('/admin/players', async (c) => {
-  const term = (c.req.query('q') ?? '').trim().replace(/[%_]/g, '');
+  const term = (c.req.query('q') ?? '').trim().replace(/[%_]/g, ''), level = Number(c.req.query('level')) || 0;
   const { results } = await q(c.env,
-    `SELECT id, name, email, phone, level, role, credit, late_drops FROM users
-     WHERE name != '' AND NOT (role = 'player' AND email LIKE '%@staff.invalid') AND (? = '' OR name LIKE ? OR email LIKE ? OR phone LIKE ?) ORDER BY name LIMIT 50`,
-    term, `%${term}%`, `%${term}%`, `%${term}%`).all();
+    `SELECT u.id, u.name, u.email, u.phone, u.level, u.credit, u.late_drops, COALESCE(x.points, 0) + u.rank_adjust AS points
+     FROM users u LEFT JOIN (${RANK_POINTS}) x ON x.uid = u.id
+     WHERE u.role = 'player' AND u.name != '' AND u.email NOT LIKE '%@staff.invalid' AND (? = 0 OR u.level = ?)
+       AND (? = '' OR u.name LIKE ? OR u.email LIKE ? OR u.phone LIKE ?) ORDER BY u.name COLLATE NOCASE LIMIT 200`,
+    level, level, term, `%${term}%`, `%${term}%`, `%${term}%`).all();
   return c.json(results);
 });
 
+// Level, and ranking points as a total: the difference from tournament points is kept, so later tournaments still add on top.
 app.put('/admin/players/:id', async (c) => {
-  const { level, role } = await c.req.json<{ level?: number; role?: string }>();
+  const { level, points } = await c.req.json<{ level?: number; points?: number }>();
   const id = Number(c.req.param('id'));
   if (level !== undefined && !levelOk(level)) return fail(c, 400, 'Bad level.');
-  if (role !== undefined && !['player', 'club_admin', 'court_manager'].includes(role)) return fail(c, 400, 'Bad role.');
-  if (role !== undefined && id === c.get('user').id) return fail(c, 400, 'You cannot change your own role.');
-  await q(c.env, 'UPDATE users SET level = COALESCE(?, level), role = COALESCE(?, role) WHERE id = ?', level ?? null, role ?? null, id).run();
-  if (role !== undefined) await q(c.env, 'DELETE FROM sessions WHERE user_id = ?', id).run(); // logged out everywhere
+  if (points !== undefined && (!Number.isInteger(points) || points < 0 || points > 1_000_000)) return fail(c, 400, 'Enter the points as a whole number.');
+  const r = await q(c.env,
+    `UPDATE users SET level = COALESCE(?, level),
+       rank_adjust = CASE WHEN ? IS NULL THEN rank_adjust ELSE ? - COALESCE((SELECT points FROM (${RANK_POINTS}) WHERE uid = users.id), 0) END
+     WHERE id = ? AND role = 'player'`, level ?? null, points ?? null, points ?? null, id).run();
+  if (!r.meta.changes) return fail(c, 404, 'Player not found.');
   return c.json({ ok: true });
 });
 
@@ -1136,7 +1144,7 @@ app.put('/manage/promos/:code', async (c) => {
   return c.json({ ok: true });
 });
 
-type TournamentIn = { name: string; type: CupType; scoring: Scoring; format: string; minL: number; maxL: number; fee: number; maxE: number; details: string; dates: string[]; start_min: number; duration_min: number };
+type TournamentIn = { name: string; type: CupType; scoring: Scoring; mode: string; win: number; draw: number; loss: number; rank: string; format: string; minL: number; maxL: number; fee: number; maxE: number; details: string; dates: string[]; start_min: number; duration_min: number };
 
 function readTournament(b: Row): TournamentIn | string {
   const name = String(b.name ?? '').trim();
@@ -1146,12 +1154,16 @@ function readTournament(b: Row): TournamentIn | string {
   if (!dates.length || dates.length > 14 || !dates.every(isDate) || !validSlot(b.start_min, b.duration_min)) return 'Pick 1 to 14 days and a time.';
   const info = Object.hasOwn(TYPES, String(b.type)) ? TYPES[b.type as CupType] : null;
   if (!info) return 'Pick the type of tournament.';
-  if (!scoringsFor(b.type).includes(b.scoring)) return 'Pick how matches are scored.';
-  const format = info.solo ? 'singles' : b.format;
+  if (!readScoring(String(b.scoring))) return 'Pick how a match is played.';
+  const [win, draw, loss] = ['win_pts', 'draw_pts', 'loss_pts'].map((k) => Number(b[k] ?? 0));
+  if (![win, draw, loss].every((n) => Number.isInteger(n) && n >= 0 && n <= 100)) return 'Check the table points.';
+  const rank = Array.isArray(b.rank_pts) ? b.rank_pts.map(Number) : [];
+  if (rank.length !== 5 || !rank.every((n: number) => Number.isInteger(n) && n >= 0 && n <= 10_000)) return 'Check the ranking points.';
+  const format = info.solo === true ? 'singles' : info.solo === false ? 'pairs' : b.format;
   if (!['pairs', 'singles'].includes(format) || !levelOk(minL) || !levelOk(maxL) || minL > maxL) return 'Check the format and levels.';
   if (!Number.isInteger(fee) || fee < 0) return 'Check the entry fee.';
   if (!Number.isInteger(maxE) || maxE < info.min || maxE > info.max) return `${info.name} works with ${info.min} to ${info.max} ${format === 'pairs' ? 'pairs' : 'players'}.`;
-  return { name, type: b.type, scoring: b.scoring, format, minL, maxL, fee, maxE, details: String(b.details ?? '').slice(0, 2000), dates: dates as string[], start_min: b.start_min, duration_min: b.duration_min };
+  return { name, type: b.type, scoring: b.scoring, mode: b.table_mode === 'score' ? 'score' : 'wins', win, draw, loss, rank: JSON.stringify(rank), format, minL, maxL, fee, maxE, details: String(b.details ?? '').slice(0, 2000), dates: dates as string[], start_min: b.start_min, duration_min: b.duration_min };
 }
 
 const unblock = async (env: Env, ids: number[]) => {
@@ -1180,9 +1192,9 @@ app.post('/admin/tournaments', async (c) => {
   const days = await blockDays(c.env, c.get('user').id, t, t.dates);
   if (typeof days === 'string') return fail(c, 409, takenDay(days));
   const r = await q(c.env,
-    `INSERT INTO tournaments (name, type, scoring, play_date, start_min, duration_min, format, min_level, max_level, entry_fee, max_entries, details, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
-    t.name, t.type, t.scoring, t.dates[0], t.start_min, t.duration_min, t.format, t.minL, t.maxL, t.fee, t.maxE, t.details, now()).first<{ id: number }>();
+    `INSERT INTO tournaments (name, type, scoring, table_mode, win_pts, draw_pts, loss_pts, rank_pts, play_date, start_min, duration_min, format, min_level, max_level, entry_fee, max_entries, details, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+    t.name, t.type, t.scoring, t.mode, t.win, t.draw, t.loss, t.rank, t.dates[0], t.start_min, t.duration_min, t.format, t.minL, t.maxL, t.fee, t.maxE, t.details, now()).first<{ id: number }>();
   await c.env.DB.batch(days.map((d) => addDay(c.env, r!.id, d)));
   later(c, (async () => {
     const { results } = await q(c.env, `SELECT email FROM users WHERE role = 'player' AND level BETWEEN ? AND ? AND name != ''`, t.minL, t.maxL).all<Row>();
@@ -1217,8 +1229,8 @@ app.put('/admin/tournaments/:id/details', async (c) => {
   await c.env.DB.batch([
     ...gone.map((d) => q(c.env, 'DELETE FROM tournament_days WHERE tournament_id = ? AND play_date = ?', tid, d.play_date)),
     ...days.map((d) => addDay(c.env, tid, d)),
-    q(c.env, `UPDATE tournaments SET name = ?, type = ?, scoring = ?, play_date = ?, start_min = ?, duration_min = ?, format = ?, min_level = ?, max_level = ?, entry_fee = ?, max_entries = ?, details = ? WHERE id = ?`,
-      t.name, t.type, t.scoring, t.dates[0], t.start_min, t.duration_min, t.format, t.minL, t.maxL, t.fee, t.maxE, t.details, tid),
+    q(c.env, `UPDATE tournaments SET name = ?, type = ?, scoring = ?, table_mode = ?, win_pts = ?, draw_pts = ?, loss_pts = ?, rank_pts = ?, play_date = ?, start_min = ?, duration_min = ?, format = ?, min_level = ?, max_level = ?, entry_fee = ?, max_entries = ?, details = ? WHERE id = ?`,
+      t.name, t.type, t.scoring, t.mode, t.win, t.draw, t.loss, t.rank, t.dates[0], t.start_min, t.duration_min, t.format, t.minL, t.maxL, t.fee, t.maxE, t.details, tid),
     q(c.env, `UPDATE bookings SET label = ? WHERE id IN (SELECT block_booking_id FROM tournament_days WHERE tournament_id = ?)`, `Tournament: ${t.name}`, tid),
   ]);
   if (gone.length || days.length) later(c, (async () => {
@@ -1240,7 +1252,7 @@ app.put('/admin/tournaments/:id', async (c) => {
   // Your own format without any scores: places and points are typed in by hand, so leave them alone.
   if (status === 'finished' && t.status !== 'finished' && (t.type !== 'custom' || played.length)) {
     if (!canFinish(cup, have)) return fail(c, 400, 'There are still matches to play.');
-    const result = finalTable(cup, players, have).map((x) => ({ id: x.id, place: x.place, points: pointsForPlace(x.place, RANKING_POINTS) }));
+    const result = finalTable(cup, players, have).map((x) => ({ id: x.id, place: x.place, points: pointsForPlace(x.place, JSON.parse(t.rank_pts)) }));
     await c.env.DB.batch([
       set,
       q(c.env, `UPDATE tournament_entries SET place = json_extract(j.value, '$.place'), points = json_extract(j.value, '$.points')

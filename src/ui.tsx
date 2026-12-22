@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { LEVELS } from './shared/rules.ts';
+import { isStandalone, platform } from './pwa.ts';
 
 export function useHash(): string {
   const [hash, setHash] = useState(location.hash || '#/');
@@ -13,12 +14,35 @@ export function useHash(): string {
 
 export const go = (h: string) => { location.hash = h; };
 
-/** Back button for a screen opened over a list. Starts that screen at the top. */
-export function Back({ onClick, label = 'Back' }: { onClick: () => void; label?: string }) {
+const lastBack = () => [...document.querySelectorAll<HTMLButtonElement>('main .back')].at(-1);
+
+// The phone's own back (Android) goes back inside a screen too: an inner screen adds one history entry with the same address.
+let here = location.href;
+addEventListener('hashchange', () => { here = location.href; });
+addEventListener('popstate', () => {
+  if (location.href !== here) { here = location.href; return; } // a real page change
+  lastBack()?.click();
+});
+// iPhone apps on the home screen have no back gesture of their own: swiping in from the left edge goes back.
+if (platform === 'ios' && isStandalone()) {
+  let x = -1, y = 0;
+  addEventListener('touchstart', (e) => { const t = e.touches[0]; x = t.clientX < 28 ? t.clientX : -1; y = t.clientY; }, { passive: true });
+  addEventListener('touchend', (e) => { const t = e.changedTouches[0]; if (x >= 0 && t.clientX - x > 70 && Math.abs(t.clientY - y) < 60) lastBack()?.click(); x = -1; }, { passive: true });
+}
+
+/** Back button for a screen opened over a list. Starts that screen at the top and stays in view while scrolling.
+ * `steps`: the screen has its own address (booking steps), so the phone's back already works. */
+export function Back({ onClick, label = 'Back', steps }: { onClick: () => void; label?: string; steps?: boolean }) {
   const ref = useRef<HTMLButtonElement>(null);
-  useEffect(() => { ref.current?.closest('main')?.scrollTo(0, 0); }, []);
+  useEffect(() => {
+    ref.current?.closest('main')?.scrollTo(0, 0);
+    if (!steps && !history.state?.inner) { history.pushState({ inner: true }, ''); here = location.href; }
+  }, [steps]);
   return <button type="button" className="btn ghost small back" ref={ref} onClick={onClick}>← {label}</button>;
 }
+
+/** "Mon 21 Dec · 7:00 PM": breaks only between the parts, never inside one. */
+export const Bits = ({ parts }: { parts: string[] }) => <>{parts.map((p, i) => <span key={i} className="nowrap">{i > 0 && '· '}{p}{i < parts.length - 1 && ' '}</span>)}</>;
 
 /** Placeholder cards while a screen loads for the first time. */
 export const Loading = ({ rows = 2 }: { rows?: number }) => (

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { api, useGet, type Booking } from '../api.ts';
-import { Back, Loading, ask } from '../ui.tsx';
+import { Back, Loading, ask, Bits } from '../ui.tsx';
 import { BookingBody } from './Booking.tsx';
 import { AddPlayer, MemberSearch, PlayerRow, type Other } from './Book.tsx';
 import { NotificationsCard } from './Setup.tsx';
@@ -40,7 +40,7 @@ function Games({ list, load, day, children, empty }: { list: Booking[] | null; l
       {list === null ? <Loading /> : list.length === 0 ? <div className="card empty">{empty}</div> : list.map((b) => (
         <button key={b.id} className="card list-btn" style={{ display: 'flex', flexDirection: 'column', alignItems: 'stretch', gap: 6 }} onClick={() => { setLast(b); setOpen(b.id); }}>
           <span className="between">
-            <span className="head" style={{ fontSize: 24 }}>{range({ start: b.start_min, dur: b.duration_min })}</span>
+            <span className="head nowrap" style={{ fontSize: 24 }}>{range({ start: b.start_min, dur: b.duration_min })}</span>
             <Badge b={b} />
           </span>
           <span className="muted">{day ? '' : `${dayLabel(b.play_date)} · `}{hours(b.duration_min)} · {b.kind === 'block' ? b.label : b.players.filter((p) => p.status !== 'left').map((p) => p.name.split(' ')[0]).join(', ')}{b.spots.length ? ` · ${b.spots.length} open spot${b.spots.length > 1 ? 's' : ''}` : ''}</span>
@@ -67,7 +67,7 @@ export function Day() {
         ))}
       </div>
       <label className="between">
-        <span className="muted">{dayLabel(date)} · or pick any date</span>
+        <span className="muted nowrap">Or pick a date</span>
         <input className="input" type="date" style={{ width: 170 }} value={date} onChange={(e) => { if (e.target.value) setDate(e.target.value); }} />
       </label>
       <BookFor date={date} onDone={load} />
@@ -96,7 +96,7 @@ export function Pending() {
       {list.map((b) => (
         <section key={b.id} className="card">
           <div className="between">
-            <span className="head" style={{ fontSize: 22 }}>{dayLabel(b.play_date)} · {clock(b.start_min)}</span>
+            <span className="head" style={{ fontSize: 22 }}><Bits parts={[dayLabel(b.play_date), clock(b.start_min)]} /></span>
             <span className="muted small">until {new Date(b.held_until!).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}</span>
           </div>
           <div className="lines">

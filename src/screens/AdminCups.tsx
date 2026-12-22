@@ -6,7 +6,7 @@ import { LengthCard, TimePick, type Slot } from './TimePick.tsx';
 import { dayLabel } from './Home.tsx';
 import { PartnerPick, SexPick, TournamentCard, partnerBody, type Partner } from './Events.tsx';
 import { CupBoard, Meta, Names, cupFacts, entryNames, levelRange, stateBadge, unit, whenItems, type Entry, type Tournament, type TournamentFull } from './Cup.tsx';
-import { MATCH_MINUTES, SCORINGS, TYPES, allPlayed, canFinish, cantStart, gamesOptions, groupOptions, plan, scoringsFor, type CupType, type Scoring } from '../shared/tournament.ts';
+import { RANKING_POINTS, TYPES, allPlayed, canFinish, cantStart, gamesOptions, groupOptions, matchMinutes, plan, readScoring, scoringName, type CupType } from '../shared/tournament.ts';
 import { LEVELS, addDays, todayPlayDate, type Busy } from '../shared/rules.ts';
 
 type Run = (p: Promise<unknown>) => Promise<unknown>;
@@ -27,14 +27,20 @@ export function AdminTournaments() {
 
 // ---------- create or edit, in three short steps ----------
 
-/** The court is blocked at these hours on every chosen day. */
+/** The court is blocked at these hours on every chosen day. Steps: type, details, points, days. */
 function TournamentForm({ t, onDone }: { t?: TournamentFull; onDone: () => void }) {
   const [step, setStep] = useState(t ? 1 : 0);
   const [type, setType] = useState<CupType>(t?.type ?? 'americano');
-  const [scoring, setScoring] = useState<Scoring>(t?.scoring ?? 'p24');
   const [f, setF] = useState(t
     ? { name: t.name, format: t.format as string, min_level: t.min_level, max_level: t.max_level, entry_fee: String(t.entry_fee), max_entries: String(t.max_entries), details: t.details }
     : { name: '', format: 'singles', min_level: 1, max_level: 4, entry_fee: '0', max_entries: '8', details: '' });
+  const sc = readScoring(t?.scoring ?? 's1g6')!;
+  const [p, setP] = useState({
+    race: !!sc.race, total: String(sc.race || 24), sets: sc.sets || 1, games: sc.games || 6,
+    mode: t?.table_mode ?? 'wins', win: String(t?.win_pts ?? 3), draw: String(t?.draw_pts ?? 1), loss: String(t?.loss_pts ?? 0),
+    rank: (t ? JSON.parse(t.rank_pts) as number[] : RANKING_POINTS).map(String),
+  });
+  const scoring = p.race ? `p${p.total}` : `s${p.sets}g${p.games}`;
   const [dates, setDates] = useState<string[]>(t?.dates ?? []);
   const [slot, setSlot] = useState<Slot | null>(t ? { start: t.start_min, dur: t.duration_min } : null);
   const [busy, setBusy] = useState<Busy[] | null>([]);
@@ -42,14 +48,12 @@ function TournamentForm({ t, onDone }: { t?: TournamentFull; onDone: () => void 
   const [saving, setSaving] = useState(false);
   const today = todayPlayDate(), info = TYPES[type];
   const days = useMemo(() => [...new Set([...(t?.dates ?? []), ...Array.from({ length: 60 }, (_, i) => addDays(today, i))])].sort(), [today]); // eslint-disable-line
+  const num = (v: string, n = 3) => v.replace(/\D/g, '').slice(0, n);
 
   function pick(k: CupType) {
     const x = TYPES[k];
     setType(k);
-    if (!scoringsFor(k).includes(scoring)) setScoring('p24');
-    if (['knockout', 'roundrobin', 'groups', 'custom'].includes(k) && scoring[0] === 'p') setScoring('1set');
-    const format = x.solo ? 'singles' : 'pairs';
-    setF({ ...f, format, max_entries: String(Math.min(x.max, Math.max(x.min, 8))) });
+    setF({ ...f, format: x.solo === false ? 'pairs' : x.solo ? 'singles' : f.format, max_entries: String(Math.min(x.max, Math.max(x.min, 8))) });
   }
 
   // Taken on any chosen day = taken. The tournament's own hours don't count.
@@ -65,7 +69,7 @@ function TournamentForm({ t, onDone }: { t?: TournamentFull; onDone: () => void 
 
   async function save() {
     setErr(''); setSaving(true);
-    const body = { ...f, type, scoring, entry_fee: Number(f.entry_fee), max_entries: Number(f.max_entries), dates, start_min: slot!.start, duration_min: slot!.dur };
+    const body = { ...f, type, scoring, table_mode: p.mode, win_pts: Number(p.win), draw_pts: Number(p.draw), loss_pts: Number(p.loss), rank_pts: p.rank.map(Number), entry_fee: Number(f.entry_fee), max_entries: Number(f.max_entries), dates, start_min: slot!.start, duration_min: slot!.dur };
     try { await (t ? api(`/admin/tournaments/${t.id}/details`, { method: 'PUT', body }) : api('/admin/tournaments', { body })); onDone(); }
     catch (e) { setErr((e as Error).message); }
     setSaving(false);
@@ -77,9 +81,9 @@ function TournamentForm({ t, onDone }: { t?: TournamentFull; onDone: () => void 
       <div className="card">
         <h2>Type of tournament</h2>
         <div className="two">
-          {(Object.keys(TYPES) as CupType[]).map((k) => <button type="button" key={k} className="chip" aria-pressed={type === k} onClick={() => pick(k)}>{TYPES[k].name}</button>)}
+          {(Object.keys(TYPES) as CupType[]).map((k) => <button type="button" key={k} className="chip" aria-pressed={type === k} onClick={() => pick(k)}>{TYPES[k].short ?? TYPES[k].name}</button>)}
         </div>
-        <p className="muted" role="status" style={{ margin: 0, minHeight: '4.4em' }}>{info.about} For {info.min} to {info.max} {info.solo ? 'players' : 'pairs or players'}.</p>
+        <p className="muted" role="status" style={{ margin: 0, minHeight: '4.4em' }}><b style={{ color: 'var(--ink)' }}>{info.name}.</b> {info.about} For {info.min} to {info.max} {info.solo ? 'players' : 'pairs or players'}.</p>
       </div>
       <button className="btn" onClick={() => setStep(1)}>Next: details</button>
     </section>
@@ -99,10 +103,6 @@ function TournamentForm({ t, onDone }: { t?: TournamentFull; onDone: () => void 
             <button aria-pressed={f.format === 'singles'} onClick={() => setF({ ...f, format: 'singles' })}>Singles</button>
           </div>
         )}
-        {!t?.started_at && (
-          <div className="field"><label htmlFor="ts">One match is</label>
-            <select id="ts" className="input" value={scoring} onChange={(e) => setScoring(e.target.value as Scoring)}>{scoringsFor(type).map((s) => <option key={s} value={s}>{SCORINGS[s]} (about {MATCH_MINUTES[s]} min)</option>)}</select></div>
-        )}
         <div className="row">
           {(['min_level', 'max_level'] as const).map((k) => (
             <div className="field" key={k} style={{ flex: 1 }}><label htmlFor={k}>{k === 'min_level' ? 'From level' : 'To level'}</label>
@@ -118,14 +118,68 @@ function TournamentForm({ t, onDone }: { t?: TournamentFull; onDone: () => void 
         <div className="field"><label htmlFor="td">Prizes and rules (optional)</label>
           <textarea id="td" className="input" rows={1} style={{ padding: 11 }} value={f.details} onChange={(e) => setF({ ...f, details: e.target.value })} /></div>
       </div>
-      <button className="btn" disabled={f.name.trim().length < 3 || badMax} onClick={() => setStep(2)}>{f.name.trim().length < 3 ? 'Give it a name' : 'Next: days and time'}</button>
+      <button className="btn" disabled={f.name.trim().length < 3 || badMax} onClick={() => setStep(2)}>{f.name.trim().length < 3 ? 'Give it a name' : 'Next: points'}</button>
+    </section>
+  );
+
+  const rankOk = p.rank.every((v) => v !== ''), winOk = p.mode === 'score' || [p.win, p.draw, p.loss].every((v) => v !== '');
+  const totalOk = !p.race || (Number(p.total) >= 4 && Number(p.total) <= 99);
+  if (step === 2) return (
+    <section className="stack" style={{ gap: 10 }} key="points">
+      <Back onClick={() => setStep(1)} />
+      <div className="card promo">
+        <div className="between"><h2>A match is</h2><span className="muted small">about {totalOk ? matchMinutes(scoring) : '?'} min</span></div>
+        {t?.started_at ? <b>{scoringName(scoring)}</b> : (
+          <>
+            <div className="seg wide" role="group" aria-label="Sets or points">
+              <button aria-pressed={!p.race} onClick={() => setP({ ...p, race: false })}>Sets</button>
+              <button aria-pressed={p.race} onClick={() => setP({ ...p, race: true, mode: 'score' })}>Points</button>
+            </div>
+            {p.race ? (
+              <div className="field"><label htmlFor="pt">Points in a match, both sides together</label><input id="pt" className="input" inputMode="numeric" value={p.total} onChange={(e) => setP({ ...p, total: num(e.target.value, 2) })} /></div>
+            ) : (
+              <div className="row">
+                <div className="field" style={{ flex: 1 }}><label htmlFor="ps">Sets</label>
+                  <select id="ps" className="input" value={p.sets} onChange={(e) => setP({ ...p, sets: Number(e.target.value) })}><option value={1}>1 set</option><option value={2}>2 sets</option><option value={3}>Best of 3</option></select></div>
+                <div className="field" style={{ flex: 1 }}><label htmlFor="pg">Games a set</label>
+                  <select id="pg" className="input" value={p.games} onChange={(e) => setP({ ...p, games: Number(e.target.value) })}>{[1, 2, 3, 4, 5, 6, 7, 8, 9].map((g) => <option key={g} value={g}>{g}</option>)}</select></div>
+              </div>
+            )}
+          </>
+        )}
+      </div>
+      <div className="card promo">
+        <h2>Table points</h2>
+        <div className="seg wide" role="group" aria-label="Table points">
+          <button aria-pressed={p.mode === 'wins'} onClick={() => setP({ ...p, mode: 'wins' })}>For each result</button>
+          <button aria-pressed={p.mode === 'score'} onClick={() => setP({ ...p, mode: 'score' })}>Every {p.race ? 'point' : 'game'} won</button>
+        </div>
+        {p.mode === 'wins' && (
+          <div className="row">
+            {(['win', 'draw', 'loss'] as const).map((k) => (
+              <div className="field" key={k} style={{ flex: 1 }}><label htmlFor={`pp${k}`}>{k === 'win' ? 'Win' : k === 'draw' ? 'Draw' : 'Loss'}</label>
+                <input id={`pp${k}`} className="input" inputMode="numeric" value={p[k]} onChange={(e) => setP({ ...p, [k]: num(e.target.value) })} /></div>
+            ))}
+          </div>
+        )}
+      </div>
+      <div className="card promo">
+        <h2>Ranking points</h2>
+        <div className="row" style={{ gap: 6 }}>
+          {p.rank.map((v, i) => (
+            <div className="field" key={i} style={{ flex: 1 }}><label htmlFor={`rk${i}`}>{['1st', '2nd', '3rd', '4th', 'Rest'][i]}</label>
+              <input id={`rk${i}`} className="input" inputMode="numeric" style={{ padding: '0 8px' }} value={v} onChange={(e) => setP({ ...p, rank: p.rank.map((x, j) => (j === i ? num(e.target.value, 5) : x)) })} /></div>
+          ))}
+        </div>
+      </div>
+      <button className="btn" disabled={!rankOk || !winOk || !totalOk} onClick={() => setStep(3)}>{!totalOk ? 'Points: 4 to 99' : !rankOk || !winOk ? 'Fill in every number' : 'Next: days and time'}</button>
     </section>
   );
 
   const last = [...dates].sort().at(-1);
   return (
     <section className="stack" style={{ gap: 14 }} key="days">
-      <Back onClick={() => setStep(1)} />
+      <Back onClick={() => setStep(2)} />
       <div className="card">
         <h2>Days</h2>
         <span className="muted small">Tap every day it runs. The court is blocked for you.</span>
@@ -170,7 +224,8 @@ function ManageTournament({ id, onClose }: { id: number; onClose: () => void }) 
     <section className="stack" style={{ gap: 14 }}>
       <Back onClick={onClose} label="All tournaments" />
       <div className="hero cup">
-        <div className="between"><h1>{t.name}</h1>{stateBadge(t)}</div>
+        <span>{stateBadge(t)}</span>
+        <h1>{t.name}</h1>
         <Meta items={[...cupFacts(t), levelRange(t)]} />
         <Meta items={whenItems(t)} />
       </div>
@@ -199,15 +254,15 @@ function StartCard({ t, run }: { t: TournamentFull; run: Run }) {
   const minutes = t.duration_min * t.dates.length;
   const opts = each ? gamesOptions(t.type, n) : t.type === 'groups' ? groupOptions(n) : [];
   const matches = (o: number | null) => plan({ ...t, games: o, groups: t.type === 'groups' ? o : null, third }, t.entries, []).length;
-  const [order, setOrder] = useState<'level' | 'random'>(['knockout', 'groups', 'box', 'mexicano'].includes(t.type) ? 'level' : 'random');
+  const [order, setOrder] = useState<'level' | 'random'>(['knockout', 'groups'].includes(t.type) ? 'level' : 'random');
   const [third, setThird] = useState(1);
   const [picked, setPicked] = useState<number | null>(null);
   if (no) return <div className="card"><h2>Not ready yet</h2><span className="muted">{no}</span></div>;
   // The most games that still fit in the booked hours.
   const games = (g: number) => (each ? (n * g) / 4 : 0);
-  const choice = picked !== null && opts.includes(picked) ? picked : each ? [...opts].reverse().find((g) => games(g) * MATCH_MINUTES[t.scoring] <= minutes) ?? opts[0] : opts[0] ?? null;
-  const endless = ['mexicano', 'king', 'kingqueen', 'box'].includes(t.type);
-  const count = endless ? 0 : matches(choice), hoursNeeded = Math.ceil((count * MATCH_MINUTES[t.scoring]) / 30) / 2;
+  const choice = picked !== null && opts.includes(picked) ? picked : each ? [...opts].reverse().find((g) => games(g) * matchMinutes(t.scoring) <= minutes) ?? opts[0] : opts[0] ?? null;
+  const endless = t.type === 'king' || t.type === 'kingqueen';
+  const count = endless ? 0 : matches(choice), hoursNeeded = Math.ceil((count * matchMinutes(t.scoring)) / 30) / 2;
   const fits = hoursNeeded * 60 <= minutes;
   return (
     <div className="card">

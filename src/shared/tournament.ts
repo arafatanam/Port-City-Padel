@@ -1,10 +1,15 @@
 // How each tournament type runs on one court. Shared by the app and the API.
 // `plan` says which matches should exist, given the results so far; the server compares that with what is stored.
 
-export type CupType = 'americano' | 'mexicano' | 'mixed' | 'king' | 'kingqueen' | 'box' | 'knockout' | 'roundrobin' | 'groups' | 'custom';
-export type Scoring = '1set' | '3sets' | 'p16' | 'p21' | 'p24' | 'p32';
+export type CupType = 'americano' | 'mixed' | 'king' | 'kingqueen' | 'knockout' | 'roundrobin' | 'groups' | 'custom';
+/** 'p24' = 24 points shared in a match; 's2g6' = 2 sets of 6 games; 's3g6' = best of 3 sets of 6. */
+export type Scoring = string;
 export type Winner = 'a' | 'b' | 'd'; // d = draw
-export type Cup = { type: CupType; scoring: Scoring; games: number | null; groups: number | null; third: number };
+/** Table points are chosen by the Club Admin: per result (win, draw, loss), or every point or game won ('score'). */
+export type Cup = {
+  type: CupType; scoring: Scoring; games: number | null; groups: number | null; third: number;
+  table_mode?: 'wins' | 'score'; win_pts?: number; draw_pts?: number; loss_pts?: number;
+};
 /** One entry: a pair, or a single player. Listed in draw order. */
 export type Entrant = { id: number; sex?: string | null };
 export type Match = {
@@ -13,51 +18,83 @@ export type Match = {
 };
 export type Standing = { id: number; played: number; won: number; diff: number; pts: number; grp: number | null; place: number | null };
 
-type Info = { name: string; about: string; solo: boolean | null; mixed?: boolean; pointsOnly?: boolean; min: number; max: number };
-/** solo: true = players sign up alone, null = the Club Admin chooses pairs or singles. */
+/** solo: true = players sign up alone, false = pairs only, null = the Club Admin chooses pairs or singles. */
+type Info = { name: string; short?: string; about: string; solo: boolean | null; mixed?: boolean; min: number; max: number };
 export const TYPES: Record<CupType, Info> = {
-  americano: { name: 'Americano', about: 'Sign up alone. A new partner every match. Every point counts for you.', solo: true, pointsOnly: true, min: 4, max: 20 },
-  mexicano: { name: 'Mexicano', about: 'Like Americano, but the table decides who plays whom, so matches stay close.', solo: true, pointsOnly: true, min: 4, max: 24 },
-  mixed: { name: 'Mixed Americano', about: 'Each side is one man and one woman. A new partner every match.', solo: true, mixed: true, pointsOnly: true, min: 4, max: 20 },
-  king: { name: 'King of the Court', about: 'Winners stay on. Losers go to the back of the queue.', solo: null, pointsOnly: true, min: 3, max: 16 },
-  kingqueen: { name: 'King & Queen of the Court', about: 'Man and woman on each side. Winners stay on but split up. One king, one queen.', solo: true, mixed: true, pointsOnly: true, min: 4, max: 24 },
-  box: { name: 'Beat the Box', about: 'Boxes of 4. Play with everyone in your box, then the best moves up and the last moves down.', solo: true, pointsOnly: true, min: 8, max: 24 },
+  americano: { name: 'Americano', about: 'Sign up alone. A new partner every match.', solo: true, min: 4, max: 20 },
+  mixed: { name: 'Mixed Americano', short: 'Mixed', about: 'Sign up alone. One man and one woman on each side, a new partner every match.', solo: true, mixed: true, min: 4, max: 20 },
+  king: { name: 'King of the Court', about: 'Winners stay on. Losers go to the back of the queue.', solo: null, min: 3, max: 16 },
+  kingqueen: { name: 'King & Queen of the Court', short: 'King & Queen', about: 'King of the Court with mixed pairs: a man and a woman on each side.', solo: false, min: 3, max: 16 },
   knockout: { name: 'Knockout', about: 'Lose and you are out. Winners go on until the final.', solo: null, min: 2, max: 64 },
-  roundrobin: { name: 'Round Robin', about: 'Everyone plays everyone. Most wins takes it.', solo: null, min: 3, max: 12 },
+  roundrobin: { name: 'Round Robin', about: 'Everyone plays everyone.', solo: null, min: 3, max: 12 },
   groups: { name: 'Groups + Knockout', about: 'Small groups first. The top 2 of each group go to the knockout.', solo: null, min: 6, max: 32 },
   custom: { name: 'Your own format', about: 'You add the matches yourself.', solo: null, min: 2, max: 64 },
 };
-export const SCORINGS: Record<Scoring, string> = { '1set': '1 set', '3sets': 'Best of 3 sets', p16: '16 points', p21: '21 points', p24: '24 points', p32: '32 points' };
+
+export function readScoring(s: string): { race: number; sets: number; games: number } | null {
+  const p = /^p(\d{1,2})$/.exec(s), g = /^s([123])g([1-9])$/.exec(s);
+  if (p && Number(p[1]) >= 4) return { race: Number(p[1]), sets: 0, games: 0 };
+  return g ? { race: 0, sets: Number(g[1]), games: Number(g[2]) } : null;
+}
+export function scoringName(s: string) {
+  const x = readScoring(s);
+  if (!x) return '';
+  return x.race ? `${x.race} points` : x.sets === 3 ? `Best of 3 sets of ${x.games}` : `${x.sets} set${x.sets > 1 ? 's' : ''} of ${x.games}`;
+}
 /** Rough minutes one match takes, warm-up and change-over included. */
-export const MATCH_MINUTES: Record<Scoring, number> = { '1set': 35, '3sets': 80, p16: 12, p21: 15, p24: 17, p32: 22 };
-export const scoringsFor = (type: CupType) => (Object.keys(SCORINGS) as Scoring[]).filter((s) => !TYPES[type].pointsOnly || s[0] === 'p');
+export function matchMinutes(s: string) {
+  const x = readScoring(s)!;
+  return x.race ? Math.round(x.race * 0.7) + 3 : Math.round(x.games * 5.5 * (x.sets === 3 ? 2.4 : x.sets)) + 5;
+}
 /** Points shared out in one match, or 0 when playing sets. */
-export const pointsIn = (s: Scoring) => (s[0] === 'p' ? Number(s.slice(1)) : 0);
+export const pointsIn = (s: Scoring) => readScoring(s)?.race ?? 0;
 /** Somebody has to win when the loser leaves the court or the tournament. */
 export const drawAllowed = (type: CupType, key: string) => !(type === 'king' || type === 'kingqueen' || type === 'knockout' || key[0] === 'k');
 
 // ---------- scores ----------
 
-export const parseScore = (s: string): [number, number][] => [...s.matchAll(/(\d+)-(\d+)/g)].map((m) => [Number(m[1]), Number(m[2])]);
-const setOk = (a: number, b: number) => { const hi = Math.max(a, b), lo = Math.min(a, b); return (hi === 6 && lo <= 4) || (hi === 7 && (lo === 5 || lo === 6)); };
+/** Sets or points, without the tiebreak. "6-4 4-6 [10-8]" → [[6,4],[4,6]] */
+export const parseScore = (s: string): [number, number][] => [...s.replace(/\[[^\]]*\]/g, '').matchAll(/(\d+)-(\d+)/g)].map((m) => [Number(m[1]), Number(m[2])]);
+export const tiebreakOf = (s: string): [number, number] | null => { const m = /\[(\d+)-(\d+)\]/.exec(s); return m ? [Number(m[1]), Number(m[2])] : null; };
 
-/** Checks a score and says who won, or returns what is wrong with it. */
+/** Two sets at one each and level on games, where somebody must win: a tiebreak decides. */
+export function needsTiebreak(scoring: Scoring, sets: [number, number][], canDraw: boolean) {
+  const x = readScoring(scoring);
+  if (canDraw || x?.sets !== 2 || sets.length < 2) return false;
+  const [s1, s2] = sets;
+  return Math.sign(s1[0] - s1[1]) === -Math.sign(s2[0] - s2[1]) && s1[0] !== s1[1] && s1[0] + s2[0] === s1[1] + s2[1];
+}
+
+/** Checks a score and says who won, or returns what is wrong with it. With 2 sets the third pair is the tiebreak. */
 export function readScore(scoring: Scoring, sets: [number, number][], canDraw: boolean): { score: string; winner: Winner } | string {
-  if (!sets.every((s) => Array.isArray(s) && s.length === 2 && s.every((n) => Number.isInteger(n) && n >= 0))) return 'Fill in both sides.';
-  const score = sets.map((s) => s.join('-')).join(' ');
-  const total = pointsIn(scoring);
-  if (total) {
-    if (sets.length !== 1 || sets[0][0] + sets[0][1] !== total) return `The two sides must add up to ${total}.`;
+  if (!sets.every((s) => Array.isArray(s) && s.length === 2 && s.every((n) => Number.isInteger(n) && n >= 0 && n <= 99))) return 'Fill in both sides.';
+  const x = readScoring(scoring);
+  if (!x) return 'Unknown scoring.';
+  if (x.race) {
+    if (sets.length !== 1 || sets[0][0] + sets[0][1] !== x.race) return `The two sides must add up to ${x.race}.`;
     const [a, b] = sets[0];
     if (a === b && !canDraw) return 'This match needs a winner. Play one more point.';
-    return { score, winner: a === b ? 'd' : a > b ? 'a' : 'b' };
+    return { score: sets[0].join('-'), winner: a === b ? 'd' : a > b ? 'a' : 'b' };
   }
-  const bad = sets.findIndex(([a, b]) => !setOk(a, b));
-  if (bad >= 0) return `Set ${bad + 1} must end 6-0 to 6-4, 7-5 or 7-6.`;
-  const a = sets.filter((s) => s[0] > s[1]).length, b = sets.length - a, need = scoring === '1set' ? 1 : 2;
-  if (Math.max(a, b) !== need) return need === 1 ? 'Enter one set.' : 'One side must win 2 sets.';
-  if (sets.length > 1 && sets.slice(0, -1).filter((s) => (a > b ? s[0] > s[1] : s[1] > s[0])).length === need) return 'The match was already won.';
-  return { score, winner: a > b ? 'a' : 'b' };
+  const G = x.games, main = x.sets === 2 ? sets.slice(0, 2) : sets, tb = x.sets === 2 ? sets[2] : undefined;
+  const bad = main.findIndex(([a, b]) => { const hi = Math.max(a, b), lo = Math.min(a, b); return !(hi === G ? lo < G : hi === G + 1 && lo >= G - 1); });
+  if (bad >= 0) return `Set ${bad + 1} must end at ${G} or ${G + 1} games.`;
+  const a = main.filter((s) => s[0] > s[1]).length, b = main.length - a;
+  const score = main.map((s) => s.join('-')).join(' ') + (tb ? ` [${tb.join('-')}]` : '');
+  if (x.sets === 1) return main.length === 1 ? { score, winner: a ? 'a' : 'b' } : 'Enter one set.';
+  if (x.sets === 3) {
+    if (Math.max(a, b) !== 2) return 'One side must win 2 sets.';
+    if (main.length === 3 && main.slice(0, 2).filter((s) => (a > b ? s[0] > s[1] : s[1] > s[0])).length === 2) return 'The match was already won.';
+    return { score, winner: a > b ? 'a' : 'b' };
+  }
+  if (main.length !== 2) return 'Enter both sets.';
+  if (a !== b) return tb ? 'No tiebreak needed.' : { score, winner: a > b ? 'a' : 'b' };
+  const games = main.reduce((s, [p, q]) => s + p - q, 0); // one set each: more games wins
+  if (games) return tb ? 'No tiebreak needed.' : { score, winner: games > 0 ? 'a' : 'b' };
+  if (canDraw) return tb ? 'No tiebreak needed.' : { score, winner: 'd' };
+  if (!tb) return 'Level. Enter the tiebreak.';
+  if (tb[0] === tb[1]) return 'The tiebreak needs a winner.';
+  return { score, winner: tb[0] > tb[1] ? 'a' : 'b' };
 }
 
 // ---------- before the start ----------
@@ -79,9 +116,8 @@ export function cantStart(cup: Cup, players: Entrant[]): string | null {
     const m = players.filter((p) => p.sex === 'm').length, w = players.filter((p) => p.sex === 'w').length;
     if (m + w < n) return 'Choose man or woman for every player first.';
     if (Math.min(m, w) < 2) return `You need at least 2 men and 2 women. You have ${m} and ${w}.`;
-    if (cup.type === 'mixed' && m !== w) return `You need as many men as women. You have ${m} men and ${w} women.`;
+    if (m !== w) return `You need as many men as women. You have ${m} men and ${w} women.`;
   }
-  if (cup.type === 'box' && n % 4) return `Boxes have 4 players each, so you need 8, 12, 16, 20 or 24. You have ${n}.`;
   return null;
 }
 
@@ -221,32 +257,7 @@ export function plan(cup: Cup, players: Entrant[], have: Match[]): Match[] {
       return [...out, ...bracket([...half(false), ...half(true)], !!cup.third, make)];
     }
 
-    case 'mexicano': {
-      const rests = new Map(ids.map((id) => [id, 0])), restN = ids.length % 4;
-      for (let r = 1; r < 200; r++) {
-        // A round that has begun stays as drawn, even if an older score is corrected.
-        const begun = have.filter((m) => m.round === r);
-        if (begun.some(done)) {
-          ids.filter((id) => !begun.some((m) => [m.a1, m.a2, m.b1, m.b2].includes(id))).forEach((id) => rests.set(id, rests.get(id)! + 1));
-          out.push(...begun);
-          if (!begun.every(done)) break;
-          continue;
-        }
-        const order = r === 1 ? ids : table(cup, players, out).map((s) => s.id);
-        const resting = [...order].reverse().sort((a, b) => rests.get(a)! - rests.get(b)!).slice(0, restN);
-        resting.forEach((id) => rests.set(id, rests.get(id)! + 1));
-        const on = order.filter((id) => !resting.includes(id));
-        const round = Array.from({ length: on.length / 4 }, (_, i) => {
-          const [p1, p2, p3, p4] = on.slice(i * 4, i * 4 + 4);
-          return make(`r${r}-${i}`, `Round ${r}`, r, null, [p1, p4], [p2, p3]);
-        });
-        out.push(...round);
-        if (!round.every(done)) break;
-      }
-      return out;
-    }
-
-    case 'king': {
+    case 'king': case 'kingqueen': {
       const queue = [...ids];
       let king = queue.shift()!;
       for (let r = 1; r < 400; r++) {
@@ -259,77 +270,39 @@ export function plan(cup: Cup, players: Entrant[], have: Match[]): Match[] {
       }
       return out;
     }
-
-    case 'kingqueen': {
-      const mq = [...men], wq = [...women];
-      let a: Pair = [mq.shift()!, wq.shift()!], b: Pair = [mq.shift()!, wq.shift()!];
-      for (let r = 1; r < 400; r++) {
-        const m = make(`r${r}`, `Match ${r}`, r, null, a, b);
-        out.push(m);
-        if (!done(m)) break;
-        const [win, lose] = m.winner === 'a' ? [a, b] : [b, a];
-        mq.push(lose[0]); wq.push(lose[1]);
-        a = [win[0], wq.shift()!]; b = [mq.shift()!, win[1]]; // the winners split up
-      }
-      return out;
-    }
-
-    case 'box': {
-      let boxes = Array.from({ length: ids.length / 4 }, (_, i) => ids.slice(i * 4, i * 4 + 4));
-      for (let r = 1; r < 100; r++) {
-        // As in Mexicano: a round that has begun keeps its boxes.
-        const begun = have.filter((m) => m.round === r);
-        if (begun.some(done)) boxes = boxes.map((p, b) => { const m = begun.find((x) => x.key === `r${r}-0-${b}`); return m ? [m.a1!, m.a2!, m.b1!, m.b2!] : p; });
-        const round = [[0, 1, 2, 3], [0, 2, 1, 3], [0, 3, 1, 2]].flatMap(([w, x, y, z], i) =>
-          boxes.map((p, b) => make(`r${r}-${i}-${b}`, `Round ${r} · Box ${b + 1}`, r, b, [p[w], p[x]], [p[y], p[z]])));
-        out.push(...round);
-        if (!round.every(done)) break;
-        const s = boxes.map((p, b) => table(cup, p.map((id) => ({ id })), round.filter((m) => m.grp === b)).map((x) => x.id));
-        boxes = s.map((p, b) => [b ? s[b - 1][3] : p[0], p[1], p[2], b < s.length - 1 ? s[b + 1][0] : p[3]]);
-      }
-      return out;
-    }
   }
 }
 
 // ---------- tables and places ----------
 
-/** Plain table over these matches: points for points formats, wins for everything else. */
+/** Plain table over these matches, by the points the Club Admin chose. */
 function table(cup: Cup, players: Entrant[], matches: Match[]): Standing[] {
-  const total = pointsIn(cup.scoring), byPoints = ['americano', 'mexicano', 'mixed', 'box'].includes(cup.type);
+  const x = readScoring(cup.scoring)!, byScore = cup.table_mode === 'score';
+  const full = x.race || x.games * (x.sets === 3 ? 2 : x.sets); // a walkover winner gets a full match's worth
   const rows = new Map(players.map((p) => [p.id, { id: p.id, played: 0, won: 0, diff: 0, pts: 0, grp: null, place: null, sets: 0, run: 0, best: 0 }]));
   const played = matches.filter(done);
   for (const m of played) {
     const score = parseScore(m.score), games = score.reduce((s, [a, b]) => s + a - b, 0);
-    const sets = total ? 0 : score.reduce((s, [a, b]) => s + Math.sign(a - b), 0);
+    const sets = x.race ? 0 : score.reduce((s, [a, b]) => s + Math.sign(a - b), 0);
     for (const side of ['a', 'b'] as const) for (const id of sideIds(m, side)) {
       const r = rows.get(id);
       if (!r) continue;
-      const sign = side === 'a' ? 1 : -1, won = m.winner === side;
-      r.played++; r.won += won ? 1 : 0; r.diff += sign * games; r.sets += sign * sets;
+      const sign = side === 'a' ? 1 : -1, won = m.winner === side, i = side === 'a' ? 0 : 1;
+      r.played++; r.won += won ? 1 : 0; r.diff += sign * (score.length ? games : won ? full : -full); r.sets += sign * sets;
       r.run = won ? r.run + 1 : 0; r.best = Math.max(r.best, r.run);
-      // A walkover has no score: the winner gets all the points.
-      r.pts += byPoints ? (score.length ? score[0][side === 'a' ? 0 : 1] : won ? total : 0) : won ? 1 : m.winner === 'd' ? 0.5 : 0;
-    }
-  }
-  if (cup.type === 'mexicano') { // resting a round is worth half the points, so nobody falls behind for it
-    const rounds = new Set(matches.map((m) => m.round));
-    for (const n of rounds) {
-      const round = matches.filter((m) => m.round === n);
-      if (!round.every(done)) continue;
-      const on = new Set(round.flatMap((m) => [...sideIds(m, 'a'), ...sideIds(m, 'b')]));
-      for (const r of rows.values()) if (!on.has(r.id)) r.pts += Math.floor(total / 2);
+      r.pts += byScore ? (score.length ? score.reduce((s, g) => s + g[i], 0) : won ? full : 0)
+        : won ? cup.win_pts ?? 3 : m.winner === 'd' ? cup.draw_pts ?? 1 : cup.loss_pts ?? 0;
     }
   }
   const king = cup.type === 'king' || cup.type === 'kingqueen';
   const order = players.map((p) => p.id);
-  const list = [...rows.values()].sort((x, y) => y.pts - x.pts || (king ? y.best - x.best : 0) || (byPoints ? y.won - x.won : y.sets - x.sets) || y.diff - x.diff || order.indexOf(x.id) - order.indexOf(y.id));
-  // Exactly two level on wins: whoever won their match goes first.
-  if (!byPoints && !king) for (let i = 0; i + 1 < list.length; i++) {
-    const [x, y] = [list[i], list[i + 1]];
-    if (list.filter((r) => r.pts === x.pts).length !== 2 || x.pts !== y.pts) continue;
-    const met = played.find((m) => (m.a1 === x.id && m.b1 === y.id) || (m.a1 === y.id && m.b1 === x.id));
-    if (met && sideIds(met, met.winner === 'a' ? 'a' : 'b')[0] === y.id && met.winner !== 'd') list.splice(i, 2, y, x);
+  const list = [...rows.values()].sort((a, b) => b.pts - a.pts || (king ? b.best - a.best : 0) || b.won - a.won || b.sets - a.sets || b.diff - a.diff || order.indexOf(a.id) - order.indexOf(b.id));
+  // Exactly two level on points: whoever won their match goes first.
+  if (!king) for (let i = 0; i + 1 < list.length; i++) {
+    const [p, q] = [list[i], list[i + 1]];
+    if (list.filter((r) => r.pts === p.pts).length !== 2 || p.pts !== q.pts) continue;
+    const met = played.find((m) => (m.a1 === p.id && m.b1 === q.id && !m.a2) || (m.a1 === q.id && m.b1 === p.id && !m.a2));
+    if (met && met.winner !== 'd' && sideIds(met, met.winner as 'a' | 'b')[0] === q.id) list.splice(i, 2, q, p);
   }
   return list.map(({ sets, run, best, ...r }, i) => ({ ...r, place: i + 1 }));
 }
@@ -339,20 +312,6 @@ export function standings(cup: Cup, players: Entrant[], matches: Match[]): Stand
   const all = table(cup, players, matches);
   const row = new Map(all.map((r) => [r.id, r]));
 
-  if (cup.type === 'kingqueen') {
-    const list = (sex: string, grp: number) => all.filter((r) => players.find((p) => p.id === r.id)?.sex === sex).map((r, i) => ({ ...r, grp, place: i + 1 }));
-    return [...list('m', 0), ...list('w', 1)];
-  }
-  if (cup.type === 'box') {
-    const rounds = [...new Set(matches.map((m) => m.round))].sort((a, b) => b - a);
-    const full = rounds.find((n) => matches.filter((m) => m.round === n).every(done)) ?? rounds[0];
-    let place = 0;
-    return [...new Set(matches.map((m) => m.grp!))].sort((a, b) => a - b).flatMap((b) => {
-      const ms = matches.filter((m) => m.round === full && m.grp === b);
-      const ids = new Set(ms.flatMap((m) => [...sideIds(m, 'a'), ...sideIds(m, 'b')]));
-      return table(cup, players.filter((p) => ids.has(p.id)), ms).map((r) => ({ ...r, grp: b, place: ++place }));
-    });
-  }
   if (cup.type === 'knockout' || cup.type === 'groups') {
     const ko = matches.filter((m) => m.key[0] === 'k'), place = new Map<number, number>();
     for (const m of ko) {
@@ -375,16 +334,17 @@ export function standings(cup: Cup, players: Entrant[], matches: Match[]): Stand
   return all;
 }
 
-/** The table when it's over. Stopping mid-round: whoever was still waiting in Mexicano counts as rested, and Beat the Box goes by its last full round. */
-export const finalTable = (cup: Cup, players: Entrant[], matches: Match[]) => standings(cup, players, cup.type === 'box' ? matches : matches.filter(done));
+/** The table when it's over: matches without a score are left out. */
+export const finalTable = (cup: Cup, players: Entrant[], matches: Match[]) => standings(cup, players, matches.filter(done));
 
 /** Ready to finish? Knockouts need their final; the rest can stop whenever the Club Admin wants. */
 export function canFinish(cup: Cup, matches: Match[]): boolean {
   if (cup.type === 'knockout' || cup.type === 'groups') return matches.some((m) => m.label === 'Final' && done(m)) && matches.every(done);
   return matches.some(done);
 }
-/** True when there is nothing left to play. King of the Court, Mexicano and boxes go on until you stop them. */
+/** True when there is nothing left to play. King of the Court goes on until you stop them. */
 export const allPlayed = (matches: Match[]) => matches.length > 0 && matches.every(done);
 
-export const RANKING_POINTS = [100, 60, 40, 20, 10]; // 1st, 2nd, 3rd, 4th, everyone else
+export const RANKING_POINTS = [100, 60, 40, 20, 10]; // suggested: 1st, 2nd, 3rd, 4th, everyone else
+/** Ranking points the Club Admin set for each place; the last number is for everyone further down. */
 export const pointsForPlace = (place: number | null, scale: number[]) => (place ? scale[Math.min(place, scale.length) - 1] : 0);

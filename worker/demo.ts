@@ -1,6 +1,6 @@
 // Demo players, games, promo codes and tournaments, so the club can try everything before launch.
 // Added and removed from a staff profile; removed automatically once real player login opens.
-import { plan, pointsForPlace, RANKING_POINTS, sameSides, standings, type Cup, type Entrant, type Match } from '../src/shared/tournament.ts';
+import { plan, pointsForPlace, RANKING_POINTS, readScoring, sameSides, standings, type Cup, type Entrant, type Match } from '../src/shared/tournament.ts';
 import { OPEN_MINUTES, addDays, courtPrice, startAt, todayPlayDate } from '../src/shared/rules.ts';
 
 type Row = Record<string, any>;
@@ -97,11 +97,12 @@ export async function addDemo(db: D1Database, staffId: number) {
 
   // Tournaments and a maintenance block use the court too. Anything that would land on a real booking is left out.
   const cups: { name: string; days: number[]; start: number; dur: number; cup: Cup; pairs?: boolean; who: number; play: number; details: string }[] = [
-    { name: 'Demo Americano', days: [1], start: 60, dur: 240, cup: { type: 'americano', scoring: 'p24', games: 7, groups: null, third: 1 }, who: 8, play: 5, details: 'In progress: open it as Club Admin and add scores.' },
-    { name: 'Demo Masters', days: [5, 6], start: 300, dur: 180, cup: { type: 'groups', scoring: '1set', games: null, groups: 2, third: 1 }, pairs: true, who: 8, play: 11, details: 'In progress: after the last group match, the knockout fills itself in.' },
-    { name: 'Demo Cup', days: [7], start: 300, dur: 180, cup: { type: 'knockout', scoring: '3sets', games: null, groups: null, third: 1 }, pairs: true, who: 6, play: 0, details: 'Ready to start: open it as Club Admin and tap Start.' },
-    { name: 'Demo King & Queen', days: [8], start: 300, dur: 120, cup: { type: 'kingqueen', scoring: 'p16', games: null, groups: null, third: 1 }, who: 10, play: 0, details: 'Ready to start: 5 men and 5 women.' },
-    { name: 'Demo Winter Open', days: [-10], start: 240, dur: 180, cup: { type: 'knockout', scoring: '3sets', games: null, groups: null, third: 1 }, pairs: true, who: 8, play: 99, details: 'Finished: see the results and rankings.' },
+    { name: 'Demo Americano', days: [1], start: 60, dur: 240, cup: { type: 'americano', scoring: 's1g6', games: 4, groups: null, third: 1, table_mode: 'wins', win_pts: 5, draw_pts: 0, loss_pts: 0 }, who: 6, play: 3, details: '6 players, 4 matches each, 5 points a win.' },
+    { name: 'Demo Masters', days: [5, 6], start: 300, dur: 180, cup: { type: 'groups', scoring: 's1g6', games: null, groups: 2, third: 1, table_mode: 'wins', win_pts: 3, draw_pts: 1, loss_pts: 0 }, pairs: true, who: 8, play: 11, details: 'After the last group match, the knockout fills itself in.' },
+    { name: 'Demo Cup', days: [7], start: 300, dur: 180, cup: { type: 'knockout', scoring: 's2g6', games: null, groups: null, third: 1 }, pairs: true, who: 6, play: 0, details: 'Ready to start: open it as Club Admin and tap Start.' },
+    { name: 'Demo King & Queen', days: [8], start: 300, dur: 120, cup: { type: 'kingqueen', scoring: 's1g4', games: null, groups: null, third: 1 }, pairs: true, who: 6, play: 0, details: 'Ready to start. Each pair is a man and a woman.' },
+    { name: 'Demo Mixed Americano', days: [9], start: 300, dur: 180, cup: { type: 'mixed', scoring: 'p24', games: null, groups: null, third: 1, table_mode: 'score' }, who: 8, play: 0, details: 'Ready to start: 4 men and 4 women.' },
+    { name: 'Demo Winter Open', days: [-10], start: 240, dur: 180, cup: { type: 'knockout', scoring: 's3g6', games: null, groups: null, third: 1 }, pairs: true, who: 8, play: 99, details: 'Finished: see the results and rankings.' },
   ];
   const wanted = [
     ...games.map((g) => ({ g, day: g.day, start: g.start, dur: g.dur, label: null as string | null })),
@@ -147,6 +148,7 @@ export async function addDemo(db: D1Database, staffId: number) {
     name: c.name, play_date: addDays(today, c.days[0]), start_min: c.start, duration_min: c.dur, format: c.pairs ? 'pairs' : 'singles', min_level: 1, max_level: 4,
     entry_fee: 1000, max_entries: c.pairs ? 8 : 12, details: c.details, status: over(c) ? 'finished' : live(c) ? 'closed' : 'open', created_at: t, demo: 1,
     type: c.cup.type, scoring: c.cup.scoring, games: c.cup.games, groups: c.cup.groups, third: 1, started_at: live(c) ? t : null,
+    table_mode: c.cup.table_mode ?? 'wins', win_pts: c.cup.win_pts ?? 3, draw_pts: c.cup.draw_pts ?? 1, loss_pts: c.cup.loss_pts ?? 0,
   })), 'id, name')).results;
   const cupId = (c: { name: string }) => cupIds.find((x) => x.name === c.name)!.id as number;
   const days = cups.flatMap((c) => c.days.flatMap((d) => {
@@ -156,7 +158,7 @@ export async function addDemo(db: D1Database, staffId: number) {
   if (days.length) await insert(db, 'tournament_days', days);
   const GUESTS = ['Tahmid', 'Rumana', 'Shafin', 'Lamia', 'Nabil', 'Orin', 'Fahim', 'Zara'];
   const made2 = (await insert(db, 'tournament_entries', cups.flatMap((c) => Array.from({ length: c.who }, (_, i) => ({
-    tournament_id: cupId(c), user_id: uid[i], partner_id: null, partner_name: c.pairs ? GUESTS[i] : null, sex: c.cup.type === 'kingqueen' ? SEX[i] : null,
+    tournament_id: cupId(c), user_id: uid[i], partner_id: null, partner_name: c.pairs ? GUESTS[i] : null, sex: c.cup.type === 'mixed' ? SEX[i] : null,
     paid: live(c) || i % 2 ? 1 : 0, seed: live(c) ? i : null, created_at: t,
   }))), 'id, tournament_id, user_id')).results;
   const draws: D1PreparedStatement[] = [];
@@ -166,9 +168,9 @@ export async function addDemo(db: D1Database, staffId: number) {
     for (let n = 0; n < c.play; n++) {
       const at = ms.findIndex((m) => !m.winner);
       if (at < 0) break;
-      const a = n % 3 !== 1, [hi, lo] = c.cup.scoring === 'p24' ? [13 + (n % 4), 11 - (n % 4)] : [6, n % 5];
+      const a = n % 3 !== 1, x = readScoring(c.cup.scoring)!, [hi, lo] = x.race ? [x.race / 2 + 2 + (n % 3), x.race / 2 - 2 - (n % 3)] : [x.games, n % (x.games - 1)];
       const set = a ? `${hi}-${lo}` : `${lo}-${hi}`;
-      ms = plan(c.cup, ps, ms.map((m, i) => (i === at ? { ...m, winner: a ? 'a' : 'b', score: c.cup.scoring === '3sets' ? `${set} ${a ? '7-5' : '5-7'}` : set } : m)));
+      ms = plan(c.cup, ps, ms.map((m, i) => (i === at ? { ...m, winner: a ? 'a' : 'b', score: x.sets > 1 ? `${set} ${set}` : set } : m)));
     }
     draws.push(...drawStatements(db, cupId(c), ms, []));
     if (over(c)) for (const x of standings(c.cup, ps, ms)) draws.push(db.prepare('UPDATE tournament_entries SET place = ?, points = ? WHERE id = ?').bind(x.place, pointsForPlace(x.place, RANKING_POINTS), x.id));

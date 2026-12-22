@@ -145,7 +145,7 @@ export function DemoCard() {
           <span className="small">{people.map((p) => p.email).join(', ')}</span>
         </>
       )}
-      {settings.test_mode && <button type="button" className="btn ghost" disabled={busy} onClick={() => run('POST', 'Demo data is ready. Look around.')}>{busy ? 'Working…' : people.length ? 'Start again with fresh demo data' : 'Add demo data'}</button>}
+      {settings.test_mode && <button type="button" className="btn ghost" disabled={busy} onClick={() => run('POST', 'Demo data is ready. Look around.')}>{busy ? 'Working…' : people.length ? 'Fresh demo data' : 'Add demo data'}</button>}
       {people.length > 0 && <button type="button" className="btn danger" disabled={busy} onClick={async () => (await ask('Remove all demo players, their games, promo codes and tournaments? Real accounts stay.', 'Remove demo data')) && run('DELETE', 'Demo data removed.')}>Remove demo data</button>}
       {msg && <p className="muted" role="status" style={{ margin: 0 }}>{msg}</p>}
     </section>

@@ -66,15 +66,21 @@ Levels: **Beginner → Intermediate → Advanced → Pro**. Player picks their o
 - The Court Manager can block any date (maintenance, events), from 1 hour to all day. A game in the way must be cancelled first; its players are notified.
 
 ## Tournaments (Club Admin)
-- Create in three steps: type; details (name, pairs or singles, scoring, levels, entry fee, size); days and time. The court is blocked on every day and players at those levels are notified.
-- Types: Americano, Mexicano, Mixed Americano, King of the Court, King & Queen of the Court, Beat the Box, Knockout, Round Robin, Groups + Knockout, and "Your own format" (matches added by hand). Rules live in `src/shared/tournament.ts`.
-- Scoring: 1 set or best of 3; or 16, 21, 24 or 32 points shared between both sides (the only choice for the Americano family, King and Box types).
-- Players sign up (pairs: partner from members or by name; mixed types: man or woman) and can withdraw while sign-up is open. The Club Admin can also add entries.
+- Create in four short steps: type; details (name, pairs or singles, levels, entry fee, size); points; days and time. The court is blocked on every day and players at those levels are notified.
+- Types: Americano, Mixed Americano, King of the Court, King & Queen of the Court (King of the Court with mixed pairs), Knockout, Round Robin, Groups + Knockout, and "Your own format" (matches added by hand). Rules live in `src/shared/tournament.ts`.
+- The Club Admin decides the points:
+  - A match: 1 set, 2 sets or best of 3, with 1 to 9 games a set; or a number of points shared by both sides (e.g. 24). With 2 sets at one set each, more games wins; level games is a draw, or a tiebreak where somebody has to win (knockouts, King of the Court).
+  - Table points: per result (e.g. win 5, draw 0, loss 0), or every point or game won.
+  - Ranking points for 1st, 2nd, 3rd, 4th and everyone else.
+- Players sign up (pairs: partner from members or by name; Mixed Americano: man or woman) and can withdraw while sign-up is open. The Club Admin can also add entries.
 - **Start** closes sign-up and makes the draw (by level or random) and shows how long it takes on one court. From then on every saved score fills in the next matches, tables and bracket. Walkovers are possible. Undo start deletes the scores.
-- Changing an old score that changes who plays next asks first, then clears the later scores it affects. In Mexicano and Beat the Box a round that has begun is never redrawn.
-- **Finish** gives final places and ranking points by itself: 100, 60, 40, 20, then 10 for everyone else. Places and points can still be changed by hand, and the tournament can be opened again.
+- Changing an old score that changes who plays next asks first, then clears the later scores it affects.
+- **Finish** gives final places and the tournament's ranking points. Places and points can still be changed by hand, and the tournament can be opened again.
 - Players see matches, table, bracket, when they play next and results; it refreshes every 20 seconds while playing.
-- Rankings: total points per player, grouped by level.
+
+## Rankings and players (Club Admin)
+- Rankings by level, or overall. Points = tournament points + any change the Club Admin types in (to match the club's other software); later tournaments still add on top.
+- Players tab: players only (no staff), A to Z, filter by level, search by name, email or phone. Tap a player to change their level or ranking points.
 
 ## Opening screen
 - Padel animation on every launch. It can't be skipped and also plays with reduced motion on (club's decision). Then Log in (main), with Club Admin and Court Manager below. People already logged in go straight to the app.
@@ -102,7 +108,7 @@ Levels: **Beginner → Intermediate → Advanced → Pro**. Player picks their o
 - Domain bought on Cloudflare.
 
 ## Demo data
-- Test mode only: staff Profile → **Add demo data** (10 players, games around the current time, bills, promo codes, five tournaments: two running, two ready to start, one finished). Removed in one tap, and automatically when real player login opens.
+- Test mode only: staff Profile → **Add demo data** (10 players, games around the current time, bills, promo codes, six tournaments: two running, three ready to start, one finished). Removed in one tap, and automatically when real player login opens.
 
 ## Not in scope
 - Change logs, player-entered match results, "book again next week", paying inside the app, SMS from the app.
