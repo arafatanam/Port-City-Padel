@@ -8,11 +8,12 @@ import {
 import { DEMO_EMAIL, addDemo, drawStatements, removeDemo } from './demo.ts';
 import { TYPES, canFinish, cantStart, drawAllowed, finalTable, gamesOptions, groupOptions, plan, pointsForPlace, readScore, readScoring, sameSides, type Cup, type CupType, type Entrant, type Match, type Scoring } from '../src/shared/tournament.ts';
 import { sendPush, pushHostAllowed } from './push.ts';
+import { emailHtml } from './email.ts';
 
 type Env = {
   DB: D1Database;
   ASSETS: Fetcher;
-  EMAIL?: { send(msg: { to: string; from: string; subject: string; text: string }): Promise<unknown> };
+  EMAIL?: { send(msg: { to: string; from: { name: string; email: string }; subject: string; text: string; html: string }): Promise<unknown> };
   CLUB_ADMIN_PIN?: string;
   COURT_MANAGER_PIN?: string;
   PLAYER_LOGIN?: string;
@@ -47,11 +48,13 @@ function fail(c: C, status: 400 | 401 | 403 | 404 | 409 | 429, error: string) {
 
 // ---------- email ----------
 
-async function sendEmail(env: Env, to: string[], subject: string, text: string) {
+async function sendEmail(env: Env, to: string[], subject: string, text: string, code?: string) {
   const body = env.APP_URL ? `${text}\n\nOpen the app: ${env.APP_URL}` : text;
+  const html = emailHtml(subject, text, env.APP_URL, code);
   for (const addr of [...new Set(to.filter((e) => e && !e.endsWith(STAFF_EMAIL) && !e.endsWith(DEMO_EMAIL)))]) {
     if (env.EMAIL && env.DEV_LOG_CODES !== '1') {
-      await env.EMAIL.send({ to: addr, from: env.MAIL_FROM, subject, text: body }).catch((e) => console.error('email failed', addr, e));
+      await env.EMAIL.send({ to: addr, from: { name: 'Port City Padel', email: env.MAIL_FROM }, subject, text: body, html })
+        .catch((e) => console.error('email failed', addr, e));
     } else console.log(`[email to ${addr}] ${subject} — ${text}`);
   }
 }
@@ -115,7 +118,7 @@ app.post('/auth/request', async (c) => {
   await q(c.env, 'INSERT OR REPLACE INTO login_codes (email, code_hash, expires_at, attempts, sent_at) VALUES (?, ?, ?, 0, ?)',
     email, await sha256(email + code), now() + 10 * MIN, now()).run();
   if (c.env.DEV_LOG_CODES === '1') console.log(`[dev] login code for ${email}: ${code}`);
-  else later(c, sendEmail(c.env, [email], `${code} is your Port City Padel code`, `Your login code is ${code}. It works for 10 minutes.`));
+  else later(c, sendEmail(c.env, [email], `${code} is your Port City Padel code`, `Your login code is ${code}. It works for 10 minutes.`, code));
   return c.json({ ok: true });
 });
 
