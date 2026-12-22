@@ -28,7 +28,9 @@
   "triggers": { "crons": ["*/5 * * * *"] },
   "vars": {
     "MAIL_FROM": "noreply@portcitypadel.com",
-    "APP_URL": "https://portcitypadel.com"
+    "APP_URL": "https://portcitypadel.com",
+    // "on": real email codes. Anything else is test mode (code 000000, demo data allowed).
+    "PLAYER_LOGIN": "on"
   },
   // Set in the dashboard (Settings > Variables and Secrets), not in the repo:
   //   CLUB_ADMIN_PIN, COURT_MANAGER_PIN  6-digit staff PINs (secrets)

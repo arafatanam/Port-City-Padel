@@ -105,7 +105,7 @@ Levels: **Beginner → Intermediate → Advanced → Pro**. Player picks their o
 - One Worker: API (Hono) + the React app as static assets.
 - D1 (SQLite) database. Cron Trigger every few minutes: close open spots, send reminders, expire unpaid holds.
 - Cloudflare Email Service for email (needs Workers Paid, $5/month).
-- Domain bought on Cloudflare.
+- Domain portcitypadel.com on Cloudflare; www redirects to it. Real email login is on (`PLAYER_LOGIN=on` in wrangler.jsonc).
 
 ## Demo data
 - Test mode only: staff Profile → **Add demo data** (10 players, games around the current time, bills, promo codes, six tournaments: two running, three ready to start, one finished). Removed in one tap, and automatically when real player login opens.
