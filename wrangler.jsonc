@@ -4,9 +4,15 @@
   "main": "./worker/index.ts",
   "compatibility_date": "2026-06-01",
   "assets": {
+    "binding": "ASSETS",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api/*"]
+    // Everything passes the worker so www.portcitypadel.com can redirect to the main address.
+    "run_worker_first": true
   },
+  "routes": [
+    { "pattern": "portcitypadel.com", "custom_domain": true },
+    { "pattern": "www.portcitypadel.com", "custom_domain": true }
+  ],
   "d1_databases": [
     {
       "binding": "DB",
@@ -21,8 +27,8 @@
   // Every 5 minutes: release unpaid holds, close open spots 30 min before, send 2-hour reminders.
   "triggers": { "crons": ["*/5 * * * *"] },
   "vars": {
-    // Change to noreply@<your domain> once the domain is bought and onboarded in Email Service.
-    "MAIL_FROM": "noreply@portcitypadel.com"
+    "MAIL_FROM": "noreply@portcitypadel.com",
+    "APP_URL": "https://portcitypadel.com"
   },
   // Set in the dashboard (Settings > Variables and Secrets), not in the repo:
   //   CLUB_ADMIN_PIN, COURT_MANAGER_PIN  6-digit staff PINs (secrets)

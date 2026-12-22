@@ -11,6 +11,7 @@ import { sendPush, pushHostAllowed } from './push.ts';
 
 type Env = {
   DB: D1Database;
+  ASSETS: Fetcher;
   EMAIL?: { send(msg: { to: string; from: string; subject: string; text: string }): Promise<unknown> };
   CLUB_ADMIN_PIN?: string;
   COURT_MANAGER_PIN?: string;
@@ -1426,6 +1427,11 @@ async function tick(env: Env) {
 }
 
 export default {
-  fetch: app.fetch,
+  fetch(req: Request, env: Env, ctx: ExecutionContext) {
+    const url = new URL(req.url);
+    // One address only, so logins and the installed app never split between two sites.
+    if (url.hostname.startsWith('www.')) { url.hostname = url.hostname.slice(4); return Response.redirect(url.href, 301); }
+    return url.pathname.startsWith('/api/') || url.pathname === '/api' ? app.fetch(req, env, ctx) : env.ASSETS.fetch(req);
+  },
   scheduled: (_e: ScheduledController, env: Env, ctx: ExecutionContext) => ctx.waitUntil(tick(env)),
 } satisfies ExportedHandler<Env>;
