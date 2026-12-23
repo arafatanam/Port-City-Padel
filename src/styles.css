@@ -253,3 +253,6 @@ h1, h2 { text-wrap: balance; }
 .cal .wd { text-align: center; font-size: 12px; font-weight: 700; color: var(--muted); }
 .chip.today { border-color: var(--primary); }
 .sheet.pick:focus { outline: none; }
+.privacy p, .privacy ul { margin: 0; color: var(--muted); line-height: 1.5; }
+.privacy ul { padding-left: 20px; display: grid; gap: 6px; }
+.privacy h3 { margin: 4px 0 0; font-size: 16px; }

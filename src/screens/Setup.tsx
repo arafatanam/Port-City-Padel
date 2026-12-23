@@ -151,23 +151,3 @@ export function DemoCard() {
     </section>
   );
 }
-
-/** Club Admin profile: get one of every email the app sends, to check how they look. */
-export function EmailSamplesCard() {
-  const [to, setTo] = useState('');
-  const [msg, setMsg] = useState('');
-  const [busy, setBusy] = useState(false);
-  return (
-    <section className="card">
-      <h2>Check the emails</h2>
-      <span className="muted">Sends one of every email players can get, with pretend names and times, to the address below.</span>
-      <input className="input" type="email" inputMode="email" autoCapitalize="none" autoComplete="email" aria-label="Email address" placeholder="you@example.com" value={to} onChange={(e) => setTo(e.target.value)} />
-      <button type="button" className="btn ghost" disabled={busy || !to.includes('@')} onClick={async () => {
-        setBusy(true); setMsg('');
-        await api<{ count: number }>('/admin/email-samples', { body: { to: to.trim() } }).then((r) => setMsg(`Sending ${r.count} emails. They arrive over the next few minutes.`)).catch((e) => setMsg(e.message));
-        setBusy(false);
-      }}>{busy ? 'Sending…' : 'Email me every kind'}</button>
-      {msg && <p className="muted" role="status" style={{ margin: 0 }}>{msg}</p>}
-    </section>
-  );
-}

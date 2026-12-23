@@ -97,7 +97,7 @@ Levels: **Beginner → Intermediate → Advanced → Pro**. Player picks their o
 - Computers skip the install screen (staff).
 
 ## Notifications
-- Emails: one designed template (`worker/email.ts`), dates written like "Fri 25 Dec". The Club Admin profile has "Check the emails": one of every kind to any address (`worker/email-samples.ts`, keep its wording in step with the real messages), at most every 10 minutes.
+- Emails: one designed template (`worker/email.ts`), dates written like "Fri 25 Dec". Every player screen links a short privacy note (login screen and Profile).
 - Push notifications to the installed app. Asked once after the first login; a card on Home and Profile when they're off; "Send a test notification" in Profile.
 - Every game message goes by push. People without notifications on get it by email instead. Login codes are always email.
 - Updates: no offline cache, so the app always loads the latest version; an open app shows a "New version ready" popup that can only be answered with Restart (held back on the last booking step).

@@ -9,7 +9,6 @@ import { DEMO_EMAIL, addDemo, drawStatements, removeDemo } from './demo.ts';
 import { TYPES, canFinish, cantStart, drawAllowed, finalTable, gamesOptions, groupOptions, plan, pointsForPlace, readScore, readScoring, sameSides, type Cup, type CupType, type Entrant, type Match, type Scoring } from '../src/shared/tournament.ts';
 import { sendPush, pushHostAllowed } from './push.ts';
 import { emailHtml } from './email.ts';
-import { EMAIL_SAMPLES } from './email-samples.ts';
 
 type Env = {
   DB: D1Database;
@@ -54,8 +53,9 @@ async function sendEmail(env: Env, to: string[], subject: string, text: string, 
   const html = emailHtml(subject, text, env.APP_URL, code);
   for (const addr of [...new Set(to.filter((e) => e && !e.endsWith(STAFF_EMAIL) && !e.endsWith(DEMO_EMAIL)))]) {
     if (env.EMAIL && env.DEV_LOG_CODES !== '1') {
+      const t = Date.now();
       await env.EMAIL.send({ to: addr, from: { name: 'Port City Padel', email: env.MAIL_FROM }, subject, text: body, html })
-        .catch((e) => console.error('email failed', addr, e));
+        .then(() => console.log(`email handed off in ${Date.now() - t} ms`), (e) => console.error('email failed', addr, e));
     } else console.log(`[email to ${addr}] ${subject} — ${text}`);
   }
 }
@@ -1104,15 +1104,6 @@ app.use('/admin/*', async (c, next) => {
 });
 
 // One copy of every kind of email to one address, to check how they look. At most once every 10 minutes.
-app.post('/admin/email-samples', async (c) => {
-  const { to } = await c.req.json<{ to?: string }>().catch(() => ({} as { to?: string }));
-  if (!emailOk(to)) return fail(c, 400, 'Enter a valid email.');
-  if (now() - (Number(await setting(c.env, 'email_samples_at')) || 0) < 10 * MIN) return fail(c, 429, 'Wait 10 minutes before sending them again.');
-  await q(c.env, "INSERT OR REPLACE INTO settings (key, value) VALUES ('email_samples_at', ?)", String(now())).run();
-  later(c, (async () => { for (const m of EMAIL_SAMPLES) await sendEmail(c.env, [to.trim()], m.subject, m.text, m.code); })());
-  return c.json({ ok: true, count: EMAIL_SAMPLES.length });
-});
-
 // Players only, A to Z. Staff are not listed.
 app.get('/admin/players', async (c) => {
   const term = (c.req.query('q') ?? '').trim().replace(/[%_]/g, ''), level = Number(c.req.query('level')) || 0;
