@@ -4,7 +4,7 @@ import { splashActions } from '../splash.ts';
 import { api, savePhoto, type Me } from '../api.ts';
 import { Back, CodeBoxes, LevelPick, LevelRow, PhotoPick, go } from '../ui.tsx';
 import { taka } from '../shared/rules.ts';
-import { DemoCard, NotificationsCard } from './Setup.tsx';
+import { DemoCard, EmailSamplesCard, NotificationsCard } from './Setup.tsx';
 import { permission } from '../pwa.ts';
 
 export type Portal = 'club_admin' | 'court_manager';
@@ -179,6 +179,7 @@ export function Profile({ me, first, onDone, onLogout }: { me: Me; first?: boole
           )}
           {test && <p className="muted" role="status" style={{ margin: 0 }}>{test}</p>}
           {staff && <DemoCard />}
+          {me.role === 'club_admin' && <EmailSamplesCard />}
           <button type="button" className="btn danger" onClick={onLogout}>Log out</button>
         </>
       )}

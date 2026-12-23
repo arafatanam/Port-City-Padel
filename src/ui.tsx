@@ -44,6 +44,18 @@ export function Back({ onClick, label = 'Back', steps }: { onClick: () => void; 
 /** "Mon 21 Dec · 7:00 PM": breaks only between the parts, never inside one. */
 export const Bits = ({ parts }: { parts: string[] }) => <>{parts.map((p, i) => <span key={i} className="nowrap">{i > 0 && '· '}{p}{i < parts.length - 1 && ' '}</span>)}</>;
 
+/** A bottom sheet in the app's look, used instead of the phone's own pickers. Tapping outside closes it. */
+export function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => { ref.current!.showModal(); ref.current!.focus(); }, []);
+  return (
+    <dialog ref={ref} tabIndex={-1} className="sheet pick" aria-label={title} onClose={onClose} onClick={(e) => { if (e.target === ref.current) ref.current!.close(); }}>
+      <div className="between"><h2>{title}</h2><button type="button" className="btn ghost small" style={{ width: 'auto' }} onClick={() => ref.current!.close()}>Close</button></div>
+      {children}
+    </dialog>
+  );
+}
+
 /** Placeholder cards while a screen loads for the first time. */
 export const Loading = ({ rows = 2 }: { rows?: number }) => (
   <div className="stack" style={{ gap: 14 }} role="status" aria-label="Loading">

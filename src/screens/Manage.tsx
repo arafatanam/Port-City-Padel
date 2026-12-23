@@ -5,7 +5,7 @@ import { BookingBody } from './Booking.tsx';
 import { AddPlayer, MemberSearch, PlayerRow, type Other } from './Book.tsx';
 import { NotificationsCard } from './Setup.tsx';
 import { dayLabel } from './Home.tsx';
-import { LengthCard, TimePick, range, type Slot } from './TimePick.tsx';
+import { CalendarSheet, FromTo, range, type Slot } from './TimePick.tsx';
 import { addDays, BOOK_AHEAD_DAYS, DEPOSITS_ON, MAX_PLAYERS, OPEN_MINUTES, courtPrice, clock, hours, taka, todayPlayDate, type Busy } from '../shared/rules.ts';
 
 function Badge({ b }: { b: Booking }) {
@@ -55,6 +55,7 @@ export function Day() {
   const today = todayPlayDate();
   const days = useMemo(() => Array.from({ length: BOOK_AHEAD_DAYS + 2 }, (_, i) => addDays(today, i - 1)), [today]);
   const [date, setDate] = useState(today);
+  const [cal, setCal] = useState(false);
   const [list, load] = useGet<Booking[]>(`/manage/day?date=${date}`);
   return (
     <Games key={date} list={list} load={load} day empty={`No bookings on ${dayLabel(date)}.`}>
@@ -66,10 +67,8 @@ export function Day() {
           </button>
         ))}
       </div>
-      <label className="between">
-        <span className="muted nowrap">Or pick a date</span>
-        <input className="input" type="date" style={{ width: 170 }} value={date} onChange={(e) => { if (e.target.value) setDate(e.target.value); }} />
-      </label>
+      <button type="button" className="btn ghost" onClick={() => setCal(true)}>Pick another date</button>
+      {cal && <CalendarSheet title="Pick a date" value={date} onPick={setDate} onClose={() => setCal(false)} />}
       <BookFor date={date} onDone={load} />
       <BlockCourt date={date} onDone={load} />
     </Games>
@@ -174,8 +173,7 @@ function BlockCourt({ date, onDone }: { date: string; onDone: () => void }) {
       <div className="between"><h2>Block the court</h2><button className="btn ghost small" onClick={() => setOpenForm(false)}>Close</button></div>
       <input className="input" placeholder="Reason, e.g. Tournament" aria-label="Reason" value={label} onChange={(e) => setLabel(e.target.value)} />
       {busy?.length === 0 && <button className="btn ghost small" aria-pressed={slot?.dur === OPEN_MINUTES} onClick={() => setSlot({ start: 0, dur: OPEN_MINUTES })}>All day</button>}
-      {busy && <TimePick date={date} busy={busy} value={slot} onPick={setSlot} />}
-      {busy && slot && <LengthCard busy={busy} slot={slot} onPick={setSlot} />}
+      {busy && <FromTo key={slot?.dur === OPEN_MINUTES ? 'all' : 'some'} date={date} busy={busy} value={slot} onPick={setSlot} />}
       {err && <p className="error" role="alert">{err}</p>}
       <button className="btn" disabled={!slot || label.trim().length < 2} onClick={save}>{slot ? `Block ${range(slot)}` : 'Pick a time'}</button>
     </section>
@@ -211,8 +209,7 @@ function BookFor({ date, onDone }: { date: string; onDone: () => void }) {
           <PlayerRow name={host.name} id={host.user_id} photo={host.photo_at} level={host.level} tag="Host" onRemove={() => setHost(null)} />
           {others.map((o, i) => <PlayerRow key={i} name={o.name} id={o.user_id} photo={o.photo_at} level={o.level} tag={o.user_id ? 'Member' : 'Guest'} onRemove={() => setOthers(others.filter((_, j) => j !== i))} />)}
           {others.length < MAX_PLAYERS - 1 && <AddPlayer taken={taken} onAdd={(o) => setOthers([...others, o])} />}
-          {busy && <TimePick date={date} busy={busy} value={slot} onPick={setSlot} />}
-          {busy && slot && <LengthCard busy={busy} slot={slot} onPick={setSlot} />}
+          {busy && <FromTo date={date} busy={busy} value={slot} onPick={setSlot} />}
         </>
       )}
       {err && <p className="error" role="alert">{err}</p>}

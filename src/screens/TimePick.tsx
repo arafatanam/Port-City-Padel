@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { Sheet } from '../ui.tsx';
 import { MIN_DURATION, OPEN_MINUTES, STEP, clock, courtPrice, freeStarts, startAt, taka, type Busy } from '../shared/rules.ts';
 
 export type Slot = { start: number; dur: number };
@@ -78,34 +79,97 @@ export function LengthCard({ busy, slot, onPick }: { busy: Busy[]; slot: Slot; o
   );
 }
 
-/** Players' booking: pick From, then To. Only times that fit around other bookings are offered. */
-export function FromTo({ date, busy, value, onPick }: { date: string; busy: Busy[]; value: Slot | null; onPick: (s: Slot) => void }) {
-  if (!freeStarts(date, MIN_DURATION, []).length) return <div className="card empty">This day is over. Pick another day.</div>;
+/** A time box that opens a sheet of time chips. */
+function TimeField({ id, label, value, options, placeholder, disabled, onPick }: {
+  id: string; label: string; value: number | null; options: number[]; placeholder: string; disabled?: boolean; onPick: (t: number) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="field">
+      <label htmlFor={id}>{label}</label>
+      <button type="button" id={id} className="input pick" disabled={disabled} onClick={() => setOpen(true)}>
+        {value === null ? <span className="muted">{placeholder}</span> : clock(value)}
+      </button>
+      {open && (
+        <Sheet title={label} onClose={() => setOpen(false)}>
+          <div className="times">
+            {options.map((t) => (
+              <button type="button" key={t} className="chip" aria-pressed={t === value} onClick={() => { onPick(t); setOpen(false); }}>
+                {clock(t).slice(0, -3)}<small>{clock(t).slice(-2)}</small>
+              </button>
+            ))}
+          </div>
+        </Sheet>
+      )}
+    </div>
+  );
+}
+
+/** Pick From, then To, each by hand. Only times that fit around other bookings are offered. */
+export function FromTo({ date, busy, value, onPick }: { date: string; busy: Busy[]; value: Slot | null; onPick: (s: Slot | null) => void }) {
+  const [from, setFrom] = useState<number | null>(value?.start ?? null);
+  const [to, setTo] = useState<number | null>(value ? value.start + value.dur : null);
   const starts = freeStarts(date, MIN_DURATION, busy);
-  if (!starts.length) return <div className="card empty">This day is fully booked. Pick another day, or join a waitlist below.</div>;
-  const max = value ? room(value.start, busy) : 0;
-  const ends = Array.from({ length: value ? (max - MIN_DURATION) / STEP + 1 : 0 }, (_, i) => value!.start + MIN_DURATION + i * STEP);
+  // The parent clears the slot when someone else takes it: start over from what's still free.
+  useEffect(() => {
+    if (value) return;
+    setTo(null);
+    if (from !== null && !starts.includes(from)) setFrom(null);
+  }, [value]); // eslint-disable-line
+  if (!freeStarts(date, MIN_DURATION, []).length) return <div className="card empty">This day is over. Pick another day.</div>;
+  if (!starts.length) return <div className="card empty">This day is fully booked. Pick another day.</div>;
+  const max = from === null ? 0 : room(from, busy);
+  const ends = Array.from({ length: from === null ? 0 : (max - MIN_DURATION) / STEP + 1 }, (_, i) => from! + MIN_DURATION + i * STEP);
   return (
     <div className="card">
-      <div className="two fromto">
-        <div className="field">
-          <label htmlFor="from">From</label>
-          <select id="from" className="input" value={value?.start ?? ''}
-            onChange={(e) => { const st = Number(e.target.value); onPick({ start: st, dur: Math.min(value?.dur ?? 90, room(st, busy)) }); }}>
-            {!value && <option value="" disabled>Start</option>}
-            {starts.map((st) => <option key={st} value={st}>{clock(st)}</option>)}
-          </select>
-        </div>
-        <div className="field">
-          <label htmlFor="to">To</label>
-          <select id="to" className="input" disabled={!value} value={value ? value.start + value.dur : ''}
-            onChange={(e) => onPick({ start: value!.start, dur: Number(e.target.value) - value!.start })}>
-            {!value && <option value="">End</option>}
-            {ends.map((t) => <option key={t} value={t}>{clock(t)}</option>)}
-          </select>
-        </div>
+      <div className="two">
+        <TimeField id="from" label="From" value={from} options={starts} placeholder="Start"
+          onPick={(t) => { setFrom(t); setTo(null); onPick(null); }} />
+        <TimeField id="to" label="To" value={to} options={ends} placeholder="End" disabled={from === null}
+          onPick={(t) => { setTo(t); onPick({ start: from!, dur: t - from! }); }} />
       </div>
-      {value && max < OPEN_MINUTES - value.start && <span className="muted small">The court is booked from {clock(value.start + max)}.</span>}
+      {from !== null && max < OPEN_MINUTES - from && <span className="muted small">The court is booked from {clock(from + max)}.</span>}
+    </div>
+  );
+}
+
+const longDay = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
+
+/** A month of days in the app's look. */
+export function CalendarSheet({ title, value, min, onPick, onClose }: { title: string; value: string; min?: string; onPick: (d: string) => void; onClose: () => void }) {
+  const [month, setMonth] = useState((value || min || new Date().toISOString()).slice(0, 7));
+  const [y, m] = month.split('-').map(Number);
+  const first = new Date(Date.UTC(y, m - 1, 1)).getUTCDay();
+  const days = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const cells = [...Array<null>(first).fill(null), ...Array.from({ length: days }, (_, i) => `${month}-${String(i + 1).padStart(2, '0')}`)];
+  const shift = (n: number) => setMonth(new Date(Date.UTC(y, m - 1 + n, 1)).toISOString().slice(0, 7));
+  const today = new Date(Date.now() + 6 * 3600_000).toISOString().slice(0, 10); // Bangladesh date
+  return (
+    <Sheet title={title} onClose={onClose}>
+      <div className="between">
+        <button type="button" className="btn ghost small" style={{ width: 'auto' }} aria-label="Previous month" disabled={!!min && month <= min.slice(0, 7)} onClick={() => shift(-1)}>‹</button>
+        <b>{new Date(Date.UTC(y, m - 1, 1)).toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' })}</b>
+        <button type="button" className="btn ghost small" style={{ width: 'auto' }} aria-label="Next month" onClick={() => shift(1)}>›</button>
+      </div>
+      <div className="cal">
+        {['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((d, i) => <span key={i} className="wd" aria-hidden="true">{d}</span>)}
+        {cells.map((d, i) => d === null ? <span key={i} /> : (
+          <button type="button" key={d} className={`chip${d === today ? ' today' : ''}`} aria-pressed={d === value} aria-label={longDay(d)}
+            disabled={!!min && d < min} onClick={() => { onPick(d); onClose(); }}>{Number(d.slice(8))}</button>
+        ))}
+      </div>
+    </Sheet>
+  );
+}
+
+/** A date box that opens the calendar sheet. */
+export function DateField({ id, label, value, min, placeholder = 'Pick a date', onPick }: { id: string; label: string; value: string; min?: string; placeholder?: string; onPick: (d: string) => void }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="field" style={{ flex: 1 }}>
+      <label htmlFor={id}>{label}</label>
+      <button type="button" id={id} className="input pick" onClick={() => setOpen(true)}>{value ? longDay(value) : <span className="muted">{placeholder}</span>}</button>
+      {open && <CalendarSheet title={label} value={value} min={min} onPick={onPick} onClose={() => setOpen(false)} />}
     </div>
   );
 }

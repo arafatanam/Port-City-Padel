@@ -3,6 +3,7 @@ import { api, useGet } from '../api.ts';
 import { PointsEdit } from './Events.tsx';
 import { LevelPick, Loading, ask } from '../ui.tsx';
 import { dayLabel } from './Home.tsx';
+import { DateField } from './TimePick.tsx';
 import { LEVELS, taka, todayPlayDate } from '../shared/rules.ts';
 
 const staffName: Record<string, string> = { court_manager: 'Court Manager', club_admin: 'Club Admin' };
@@ -79,7 +80,7 @@ export function AdminPromos() {
       <div className="between"><h2>New promo code</h2><button type="button" className="btn ghost small" onClick={() => setAdding(false)}>Close</button></div>
       <div className="row">
         <div className="field" style={{ flex: 1 }}><label htmlFor="pc">Code</label><input id="pc" className="input" placeholder="NEWYEAR" autoComplete="off" value={f.code} onChange={set('code')} /></div>
-        <div className="field" style={{ flex: 1 }}><label htmlFor="pe">Last game date</label><input id="pe" className="input" type="date" min={todayPlayDate()} value={f.expires_on} onChange={set('expires_on')} /></div>
+        <DateField id="pe" label="Last game date" value={f.expires_on} min={todayPlayDate()} placeholder="Pick" onPick={(d) => setF({ ...f, expires_on: d })} />
       </div>
       <div className="row" style={{ alignItems: 'flex-end' }}>
         <div className="field" style={{ flex: 1 }}><label htmlFor="pv">Discount</label><input id="pv" className="input" inputMode="numeric" placeholder={f.kind === 'percent' ? '10' : '500'} value={f.value} onChange={set('value')} /></div>

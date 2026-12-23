@@ -9,6 +9,7 @@ import { DEMO_EMAIL, addDemo, drawStatements, removeDemo } from './demo.ts';
 import { TYPES, canFinish, cantStart, drawAllowed, finalTable, gamesOptions, groupOptions, plan, pointsForPlace, readScore, readScoring, sameSides, type Cup, type CupType, type Entrant, type Match, type Scoring } from '../src/shared/tournament.ts';
 import { sendPush, pushHostAllowed } from './push.ts';
 import { emailHtml } from './email.ts';
+import { EMAIL_SAMPLES } from './email-samples.ts';
 
 type Env = {
   DB: D1Database;
@@ -85,7 +86,9 @@ const later = (c: C, p: Promise<unknown>) => c.executionCtx.waitUntil(p.catch((e
 const PAY_HOW = 'Pay at the centre: scan the bKash QR code or pay cash.';
 const managers = async (env: Env) =>
   (await env.DB.prepare(`SELECT email FROM users WHERE role = 'court_manager'`).all<Row>()).results.map((u) => u.email as string);
-const when = (b: Row) => `${b.play_date} at ${clock(b.start_min)} (${hours(b.duration_min)})`;
+/** "Fri 25 Dec" for messages. */
+const day = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
+const when = (b: Row) => `${day(b.play_date)} at ${clock(b.start_min)} (${hours(b.duration_min)})`;
 
 async function setting(env: Env, key: string): Promise<string> {
   return (await q(env, 'SELECT value FROM settings WHERE key = ?', key).first<{ value: string }>())?.value ?? '';
@@ -342,8 +345,8 @@ async function notifyWaitlist(env: Env, date: string) {
     `SELECT w.*, u.email FROM waitlist w JOIN users u ON u.id = w.user_id WHERE w.play_date = ? AND w.notified = 0`, date).all<Row>();
   const hits = results.filter((w) => freeStarts(date, w.duration_min, busy).includes(w.start_min));
   for (const w of hits) {
-    await notify(env, [w.email], `A padel slot opened: ${date} at ${clock(w.start_min)}`,
-      `The time you were waiting for (${date}, ${clock(w.start_min)}, ${hours(w.duration_min)}) is free now. First to book gets it.`, '/#/book');
+    await notify(env, [w.email], `A padel slot opened: ${day(date)} at ${clock(w.start_min)}`,
+      `The time you were waiting for (${day(date)}, ${clock(w.start_min)}, ${hours(w.duration_min)}) is free now. First to book gets it.`, '/#/book');
   }
   if (hits.length) await env.DB.batch(hits.map((w) => q(env, 'UPDATE waitlist SET notified = 1 WHERE id = ?', w.id)));
 }
@@ -445,7 +448,7 @@ async function announceSpots(env: Env, b: Row) {
   const { results } = await q(env, `SELECT id, email FROM users WHERE role = 'player' AND level >= ? AND name != ''`, minLevel).all<Row>();
   const host = b.players[0];
   await notify(env, results.filter((u) => !inIds.includes(u.id)).map((u) => u.email),
-    `Spot open: padel ${b.play_date} at ${clock(b.start_min)}`,
+    `Spot open: padel ${day(b.play_date)} at ${clock(b.start_min)}`,
     `${host.name} needs ${b.spots.length === 1 ? 'one more player' : `${b.spots.length} more players`} (${LEVELS[minLevel - 1]} or higher) for ${when(b)} at O2 Padel. Your share is about ${taka(Math.round((b.court_price - b.discount) / MAX_PLAYERS))}. Tap Join. First come, first served.`, `/#/b/${b.id}`);
 }
 
@@ -618,7 +621,7 @@ app.post('/bookings/:id/cancel', async (c) => {
     q(c.env, `UPDATE open_spots SET status = 'closed' WHERE booking_id = ? AND status = 'open'`, b.id),
   ]);
   later(c, (async () => {
-    await notify(c.env, memberEmails(b, me.id), `${me.name} cancelled the game on ${b.play_date}`,
+    await notify(c.env, memberEmails(b, me.id), `${me.name} cancelled the game on ${day(b.play_date)}`,
       `${me.name} cancelled the O2 Padel booking for ${when(b)}. You don't owe anything for it.`, '/');
     await notifyWaitlist(c.env, b.play_date);
   })());
@@ -661,8 +664,8 @@ app.post('/bookings/:id/reschedule', async (c) => {
     date, start_min, start, start + b.duration_min * MIN, b.id, b.id, date, now(), start_min + b.duration_min, start_min).run();
   if (!r.meta.changes) return fail(c, 409, 'That time was just taken. Pick another.');
   later(c, (async () => {
-    await notify(c.env, memberEmails(b, b.host_id), `Your padel game moved to ${date} at ${clock(start_min)}`,
-      `${b.players[0].name} moved the game from ${when(b)} to ${date} at ${clock(start_min)}. Can't make it? Tap "Can't make it".`, `/#/b/${b.id}`);
+    await notify(c.env, memberEmails(b, b.host_id), `Your padel game moved to ${day(date)} at ${clock(start_min)}`,
+      `${b.players[0].name} moved the game from ${when(b)} to ${day(date)} at ${clock(start_min)}. Can't make it? Tap "Can't make it".`, `/#/b/${b.id}`);
     await notifyWaitlist(c.env, b.play_date);
   })());
   return c.json({ ok: true });
@@ -690,7 +693,7 @@ app.post('/bookings/:id/leave', async (c) => {
   }
   const fresh = (await loadBooking(c.env, b.id))!;
   later(c, (async () => {
-    await notify(c.env, memberEmails(fresh, me.id), `${me.name} dropped out of ${b.play_date} ${clock(b.start_min)}`,
+    await notify(c.env, memberEmails(fresh, me.id), `${me.name} dropped out of ${day(b.play_date)} ${clock(b.start_min)}`,
       free
         ? `${me.name} can't make it to ${when(b)}. The host can open a spot to find someone else, or cancel the booking.`
         : `${me.name} dropped out late (less than 45 minutes before). ${reopen ? 'Their spot is open to everyone at their level right now. ' : ''}${me.name} still owes their share unless someone takes the spot. Host: you can wait for a replacement, play with fewer, reschedule once spots close, or cancel.`, `/#/b/${b.id}`);
@@ -732,7 +735,7 @@ app.post('/spots/:sid/join', async (c) => {
     // The late drop-out they replace no longer owes a share.
     ...(spot.replaces_player_id ? [q(c.env, `UPDATE booking_players SET status = 'left' WHERE id = ?`, spot.replaces_player_id)] : []),
   ]);
-  later(c, notify(c.env, memberEmails(b), `${me.name} joined your game on ${b.play_date}`,
+  later(c, notify(c.env, memberEmails(b), `${me.name} joined your game on ${day(b.play_date)}`,
     `${me.name} (${LEVELS[me.level - 1]}) took the open spot for ${when(b)}.`, `/#/b/${b.id}`));
   return c.json({ ok: true, booking_id: b.id });
 });
@@ -927,7 +930,7 @@ app.post('/manage/bookings/:id/cancel', async (c) => {
   ]);
   await releasePromo(c.env, b.id);
   later(c, (async () => {
-    await notify(c.env, memberEmails(b), `Your game on ${b.play_date} is cancelled`,
+    await notify(c.env, memberEmails(b), `Your game on ${day(b.play_date)} is cancelled`,
       `${notComing ? `The O2 Padel booking for ${when(b)} is cancelled because the club was told you're not coming, or couldn't confirm it.` : `The club needs the court, so the O2 Padel booking for ${when(b)} is cancelled.`} Nobody owes anything.${b.deposit ? " The host's deposit is back as credit." : ''}`, '/#/book');
     if (notComing) await notifyWaitlist(c.env, b.play_date); // not when the club itself needs the court
   })());
@@ -1100,6 +1103,16 @@ app.use('/admin/*', async (c, next) => {
   await next();
 });
 
+// One copy of every kind of email to one address, to check how they look. At most once every 10 minutes.
+app.post('/admin/email-samples', async (c) => {
+  const { to } = await c.req.json<{ to?: string }>().catch(() => ({} as { to?: string }));
+  if (!emailOk(to)) return fail(c, 400, 'Enter a valid email.');
+  if (now() - (Number(await setting(c.env, 'email_samples_at')) || 0) < 10 * MIN) return fail(c, 429, 'Wait 10 minutes before sending them again.');
+  await q(c.env, "INSERT OR REPLACE INTO settings (key, value) VALUES ('email_samples_at', ?)", String(now())).run();
+  later(c, (async () => { for (const m of EMAIL_SAMPLES) await sendEmail(c.env, [to.trim()], m.subject, m.text, m.code); })());
+  return c.json({ ok: true, count: EMAIL_SAMPLES.length });
+});
+
 // Players only, A to Z. Staff are not listed.
 app.get('/admin/players', async (c) => {
   const term = (c.req.query('q') ?? '').trim().replace(/[%_]/g, ''), level = Number(c.req.query('level')) || 0;
@@ -1186,7 +1199,7 @@ async function blockDays(env: Env, by: number, t: TournamentIn, dates: string[])
 }
 const takenDay = (d: string) => `The court is not free on ${d} at that time. Pick another time, or ask the Court Manager to clear the booking.`;
 const addDay = (env: Env, tid: number, d: { date: string; id: number }) => q(env, 'INSERT INTO tournament_days (tournament_id, play_date, block_booking_id) VALUES (?, ?, ?)', tid, d.date, d.id);
-const daysText = (t: TournamentIn) => `${t.dates.join(', ')}, ${clock(t.start_min)} to ${clock(t.start_min + t.duration_min)}`;
+const daysText = (t: TournamentIn) => `${t.dates.map(day).join(', ')}, ${clock(t.start_min)} to ${clock(t.start_min + t.duration_min)}`;
 const entrants = async (env: Env, tid: number) => (await q(env,
   `SELECT u.email FROM tournament_entries e JOIN users u ON u.id = e.user_id OR u.id = e.partner_id WHERE e.tournament_id = ?`, tid).all<Row>()).results.map((u) => u.email as string);
 
@@ -1270,7 +1283,7 @@ app.put('/admin/tournaments/:id', async (c) => {
     const days = (await q(c.env, 'SELECT play_date, block_booking_id FROM tournament_days WHERE tournament_id = ?', t.id).all<Row>()).results;
     await unblock(c.env, days.map((d) => d.block_booking_id));
     later(c, (async () => {
-      await notify(c.env, await entrants(c.env, t.id), `${t.name} is cancelled`, `${t.name} on ${t.play_date} is cancelled. The club will contact you about entry fees.`, '/#/events');
+      await notify(c.env, await entrants(c.env, t.id), `${t.name} is cancelled`, `${t.name} on ${day(t.play_date)} is cancelled. The club will contact you about entry fees.`, '/#/events');
       for (const d of days) await notifyWaitlist(c.env, d.play_date);
     })());
   }
