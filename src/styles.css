@@ -245,3 +245,4 @@ button.match:focus-visible { outline: 3px solid var(--accent); outline-offset: 2
 h1, h2 { text-wrap: balance; }
 .hero.cup h1 { font-size: 26px; }
 @media (max-width: 359px) { .two .chip { font-size: 13px; } }
+.fromto select.input { padding: 0 30px 0 12px; background-position: right 10px center; white-space: nowrap; }

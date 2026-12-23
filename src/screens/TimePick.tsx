@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { MIN_DURATION, OPEN_MINUTES, STEP, clock, courtPrice, freeStarts, taka, type Busy } from '../shared/rules.ts';
+import { MIN_DURATION, OPEN_MINUTES, STEP, clock, courtPrice, freeStarts, startAt, taka, type Busy } from '../shared/rules.ts';
 
 export type Slot = { start: number; dur: number };
 
@@ -75,5 +75,55 @@ export function LengthCard({ busy, slot, onPick }: { busy: Busy[]; slot: Slot; o
       <div className="between"><b>How long?</b><span className="muted">{range(slot)}</span></div>
       <Lengths key={slot.start} busy={busy} value={slot} onPick={onPick} />
     </div>
+  );
+}
+
+/** Players' booking: pick From, then To. Only times that fit around other bookings are offered. */
+export function FromTo({ date, busy, value, onPick }: { date: string; busy: Busy[]; value: Slot | null; onPick: (s: Slot) => void }) {
+  if (!freeStarts(date, MIN_DURATION, []).length) return <div className="card empty">This day is over. Pick another day.</div>;
+  const starts = freeStarts(date, MIN_DURATION, busy);
+  if (!starts.length) return <div className="card empty">This day is fully booked. Pick another day, or join a waitlist below.</div>;
+  const max = value ? room(value.start, busy) : 0;
+  const ends = Array.from({ length: value ? (max - MIN_DURATION) / STEP + 1 : 0 }, (_, i) => value!.start + MIN_DURATION + i * STEP);
+  return (
+    <div className="card">
+      <div className="two fromto">
+        <div className="field">
+          <label htmlFor="from">From</label>
+          <select id="from" className="input" value={value?.start ?? ''}
+            onChange={(e) => { const st = Number(e.target.value); onPick({ start: st, dur: Math.min(value?.dur ?? 90, room(st, busy)) }); }}>
+            {!value && <option value="" disabled>Start</option>}
+            {starts.map((st) => <option key={st} value={st}>{clock(st)}</option>)}
+          </select>
+        </div>
+        <div className="field">
+          <label htmlFor="to">To</label>
+          <select id="to" className="input" disabled={!value} value={value ? value.start + value.dur : ''}
+            onChange={(e) => onPick({ start: value!.start, dur: Number(e.target.value) - value!.start })}>
+            {!value && <option value="">End</option>}
+            {ends.map((t) => <option key={t} value={t}>{clock(t)}</option>)}
+          </select>
+        </div>
+      </div>
+      {value && max < OPEN_MINUTES - value.start && <span className="muted small">The court is booked from {clock(value.start + max)}.</span>}
+    </div>
+  );
+}
+
+/** The day's bookings, so players see what's taken. A future one can be waitlisted. */
+export function BookedList({ date, busy, onWait }: { date: string; busy: Busy[]; onWait: (b: Busy) => void }) {
+  const list = [...busy].sort((a, b) => a.start_min - b.start_min);
+  return (
+    <section className="card" aria-label="Booked on this day" style={{ gap: 4 }}>
+      <h2>Booked on this day</h2>
+      {list.length === 0 ? <span className="muted">Nothing booked yet. Every time is free.</span> : list.map((b) => (
+        <div key={b.start_min} className="between" style={{ minHeight: 44 }}>
+          <span className="nowrap">{range({ start: b.start_min, dur: b.duration_min })}</span>
+          {startAt(date, b.start_min) > Date.now()
+            ? <button type="button" className="btn ghost small" style={{ width: 'auto' }} onClick={() => onWait(b)}>Waitlist</button>
+            : <span className="muted small">Playing or done</span>}
+        </div>
+      ))}
+    </section>
   );
 }

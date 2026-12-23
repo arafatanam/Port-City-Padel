@@ -8,7 +8,7 @@ Mobile-first web app (installable PWA) for booking **O2 Padel** at **Oxygen Spor
 - Palette: **Night Session** (dark)
   - bg `#070F1E` · surface `#111D33` · hero `#0F2747` · ink `#EAF0FA` · muted `#9AA7BD`
   - primary (lime) `#D4F53C` on `#0B1F3A` text · accent blue `#3FA2FF` · line `#22314E` · tint `#1A2A46`
-- Logo: `logo.jpg` as is.
+- Logo: `logo.png` (redrawn, sharp; source in `design/logo.html`). The original is kept as `logo_old.jpg` and is not used anywhere.
 
 ## Roles
 | Role | Can do |
@@ -40,7 +40,7 @@ Levels: **Beginner → Intermediate → Advanced → Pro**. Player picks their o
 - Promo codes (both admins): % or fixed amount off, expiry date, total-use limit, per-player limit.
 
 ## Booking and payment
-1. Host picks date, start time and duration, then adds players: existing members from search, or guests by name + level.
+1. Host picks the date, then From and To (only times that fit are offered); below, the day's booked times are listed, each with a Waitlist button. Then adds players: existing members from search, or guests by name + level.
    Guests: when booking, a popup asks for their emails (optional). They get the game details and how to join the app. If they sign up with that email, the game and bill are already in their account. Someone who already has the app is added as a member.
 2. **No deposit for now** (`DEPOSITS_ON` in `src/shared/rules.ts`; the whole bKash deposit flow comes back when it's `true`). The booking is confirmed at once. Hosts can cancel until the game starts.
 3. **30 minutes before**, the Court Manager is notified to call or text the host: *Coming*, or *Not coming* (cancels the slot, tells the players and the waitlist). It also works after the start time if nobody shows up.

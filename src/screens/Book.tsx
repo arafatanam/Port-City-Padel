@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, useGet, type Me } from '../api.ts';
-import { Lengths, TimePick, range, type Slot } from './TimePick.tsx';
+import { BookedList, FromTo, range, type Slot } from './TimePick.tsx';
 import { Avatar, Back, LevelPick, LevelRow, Loading } from '../ui.tsx';
 import { dayLabel } from './Home.tsx';
 import {
@@ -143,7 +143,6 @@ function Steps({ me, step, onBooked, onPaying }: { me: Me; step?: string; onBook
 
   const bar = slot && (
     <div className="nextbar">
-      {at === 'when' && busy && <Lengths key={slot.start} busy={busy} value={slot} onPick={setSlot} rate={rate} />}
       <div className="row">
       <span style={{ flex: 1, minWidth: 0 }}>
         <b style={{ display: 'block' }}>{range(slot)}</b>
@@ -158,14 +157,14 @@ function Steps({ me, step, onBooked, onPaying }: { me: Me; step?: string; onBook
     <div key={at} className="step">
       {at === 'when' && (
         <>
-          <h1>Pick a time</h1>
+          <h1>Book the court</h1>
           <DayPicker date={date} onPick={pickDay} days={30} />
           {err && <p className="error" role="alert">{err}</p>}
           {busy === null ? <Loading rows={3} /> : (
-            <TimePick date={date} busy={busy} value={slot}
-              onPick={(v) => { setSlot(v); setWaitFor(null); setErr(''); setNote(''); }}
-              onFull={(start) => { setSlot(null); setNote(''); setWaitFor({ start, dur: Math.min(90, OPEN_MINUTES - start) }); }} />
+            <FromTo key={date} date={date} busy={busy} value={slot}
+              onPick={(v) => { setSlot(v); setWaitFor(null); setErr(''); setNote(''); }} />
           )}
+          {busy && <BookedList date={date} busy={busy} onWait={(b) => { setNote(''); setWaitFor({ start: b.start_min, dur: Math.min(180, Math.max(60, b.duration_min)) }); }} />}
           {waitFor && (
             <div className="card reveal">
               <b>{clock(waitFor.start)} is taken</b>
@@ -179,7 +178,6 @@ function Steps({ me, step, onBooked, onPaying }: { me: Me; step?: string; onBook
             </div>
           )}
           {note && <p className="muted" role="status">{note}</p>}
-          {!slot && !waitFor && <p className="muted small" style={{ margin: 0 }}>Tap a start time. Crossed-out times are taken: tap one to join its waitlist.</p>}
           {bar}
         </>
       )}
