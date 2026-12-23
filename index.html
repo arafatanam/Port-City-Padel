@@ -10,7 +10,7 @@
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" href="/icon-192.png" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
-    <link rel="preload" as="image" href="/logo.jpg" />
+    <link rel="preload" as="image" href="/logo.png" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:ital,wght@1,700;1,800&family=Manrope:wght@400;500;600;700;800&display=swap" />
@@ -38,7 +38,11 @@
       #splash .racket { width: 60px; height: 120px; opacity: 0; transform-origin: 50% 95%; }
       #splash .racket.r { left: 240px; top: -20px; animation: rr 1.4s both; }
       #splash .racket.l { left: 0; top: 70px; animation: rl 1.4s both; }
-      #splash .ball { left: 0; top: 0; width: 24px; height: 24px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #f4ffad, #d4f53c 45%, #97b51a); box-shadow: 0 0 18px rgba(212,245,60,.55); opacity: 0; animation: ball 1.4s cubic-bezier(.35,.1,.45,1) both; }
+      #splash .ball { left: 0; top: 0; width: 24px; height: 24px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #f4ffad, #d4f53c 45%, #97b51a); box-shadow: 0 0 18px rgba(212,245,60,.55); overflow: hidden; opacity: 0; animation: ball 1.4s cubic-bezier(.35,.1,.45,1) both; }
+      /* Two seams like a tennis ball; the ball's round clip keeps them inside it. */
+      #splash .ball::before, #splash .ball::after { content: ''; position: absolute; top: 0; width: 24px; height: 24px; box-sizing: border-box; border: 2px solid #f4ffc4; border-radius: 50%; }
+      #splash .ball::before { left: -16px; }
+      #splash .ball::after { left: 16px; }
       #splash .ring { left: 70px; top: 30px; width: 160px; height: 160px; border-radius: 50%; border: 3px solid #d4f53c; opacity: 0; animation: ring .7s 1.2s ease-out forwards; }
       #splash .logo { left: 75px; top: 35px; width: 150px; height: 150px; border-radius: 50%; box-shadow: 0 0 40px rgba(63,162,255,.35); animation: logo .7s 1.15s cubic-bezier(.2,.9,.3,1.25) backwards; }
       @keyframes ball { 0% { transform: translate(-70px, 90px); opacity: 1; } 20% { transform: translate(238px, 38px); } 40% { transform: translate(34px, 120px); } 62% { transform: translate(238px, 62px); } 84% { transform: translate(138px, 98px) scale(1); opacity: 1; } 100% { transform: translate(138px, 98px) scale(5); opacity: 0; } }
@@ -53,7 +57,7 @@
         <span class="racket l"><svg viewBox="0 0 60 120"><path d="M27 118V78C16 70 4 60 4 38C4 16 16 4 30 4S56 16 56 38C56 60 44 70 33 78V118Z" fill="#dfe7f3" stroke="#fff" stroke-width="3" /><path d="M25 70Q30 67 35 70L30 80Z" fill="#12294a" /><g fill="#12294a"><circle cx="22" cy="24" r="3" /><circle cx="30" cy="24" r="3" /><circle cx="38" cy="24" r="3" /><circle cx="18" cy="34" r="3" /><circle cx="26" cy="34" r="3" /><circle cx="34" cy="34" r="3" /><circle cx="42" cy="34" r="3" /><circle cx="22" cy="44" r="3" /><circle cx="30" cy="44" r="3" /><circle cx="38" cy="44" r="3" /><circle cx="26" cy="54" r="3" /><circle cx="34" cy="54" r="3" /></g><rect x="25" y="88" width="10" height="30" rx="3" fill="#d4f53c" /></svg></span>
         <span class="ball"></span>
         <span class="ring"></span>
-        <img class="logo" src="/logo.jpg" alt="" />
+        <img class="logo" src="/logo.png" alt="" />
       </div>
       <div class="name"><span>Port City</span><span>Padel Club</span></div>
       <p class="place">O2 Padel at Oxygen Sports Zone</p>
