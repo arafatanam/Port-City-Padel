@@ -10,93 +10,51 @@
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="icon" href="/icon-192.png" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="preload" as="image" href="/logo.jpg" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:ital,wght@1,700;1,800&family=Manrope:wght@400;500;600;700;800&display=swap" />
     <title>Port City Padel</title>
   </head>
   <body>
-    <!-- Opening screen. The ball bounces, the racket hits it, and they settle into the club logo.
+    <!-- Opening screen ("Rally"): the ball goes back and forth between two rackets, then bursts into the club logo.
          It always plays in full, also with reduced motion on: the club asked for that. -->
     <style>
       #splash { position: fixed; inset: 0; z-index: 100; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: env(safe-area-inset-top, 0px) 24px env(safe-area-inset-bottom, 0px); background: radial-gradient(90% 55% at 50% 38%, #123158, #0a1930 55%, #070f1e); overflow: hidden; color: #eaf0fa; transition: opacity .4s ease, transform .4s ease, visibility 0s; }
       #splash.out { opacity: 0; transform: scale(1.06); visibility: hidden; transition-delay: 0s, 0s, .4s; }
-      #splash .beams { position: absolute; inset: 0; background: conic-gradient(from 148deg at 4% -6%, transparent 0deg, rgba(160,205,255,.15) 9deg, transparent 24deg), conic-gradient(from 188deg at 96% -6%, transparent 0deg, rgba(160,205,255,.15) 15deg, transparent 24deg); animation: lights 1s ease-out both; }
-      #splash .court { position: absolute; left: 0; bottom: 0; width: 100%; height: 38%; -webkit-mask-image: linear-gradient(transparent, #000 60%); mask-image: linear-gradient(transparent, #000 60%); animation: lights 1.2s .2s ease-out both; }
-      #splash .art { position: relative; width: min(74vw, 320px); max-height: 42vh; overflow: visible; }
       #splash .name { position: relative; font: italic 800 clamp(48px, 15.5vw, 66px)/.9 'Barlow Condensed', 'Arial Narrow', sans-serif; text-transform: uppercase; text-align: center; margin-top: 10px; }
-      #splash .name span { display: block; padding: 0 .12em; color: transparent; background: linear-gradient(105deg, var(--c) 44%, var(--s) 50%, var(--c) 56%) 100% 0 / 300% 100%; -webkit-background-clip: text; background-clip: text; --c: #fff; --s: #8fc4ff; animation: slam .46s .98s cubic-bezier(.2,1.25,.4,1) both, shine .9s 1.5s ease-in-out both; }
-      #splash .name span + span { --c: #d4f53c; --s: #fbffe0; font-size: .74em; animation-delay: 1.08s, 1.6s; }
-      #splash .place { position: relative; margin: 14px 0 0; font: 600 13px/1.4 Manrope, system-ui, sans-serif; color: #9fb0ca; animation: lights .6s 1.5s ease-out both; }
+      #splash .name span { display: block; padding: 0 .12em; color: transparent; background: linear-gradient(105deg, var(--c) 44%, var(--s) 50%, var(--c) 56%) 100% 0 / 300% 100%; -webkit-background-clip: text; background-clip: text; --c: #fff; --s: #8fc4ff; animation: slam .46s 1.35s cubic-bezier(.2,1.25,.4,1) both, shine .7s 1.75s ease-in-out both; }
+      #splash .name span + span { --c: #d4f53c; --s: #fbffe0; font-size: .74em; animation-delay: 1.45s, 1.85s; }
+      #splash .place { position: relative; margin: 14px 0 0; font: 600 13px/1.4 Manrope, system-ui, sans-serif; color: #9fb0ca; animation: lights .6s 1.75s ease-out both; }
       #splash-actions { position: relative; width: 100%; max-width: 340px; display: grid; grid-template-rows: 0fr; opacity: 0; visibility: hidden; transition: grid-template-rows .6s cubic-bezier(.2,.8,.2,1), opacity .5s .15s ease; }
       #splash.ask #splash-actions { grid-template-rows: 1fr; opacity: 1; visibility: inherit; }
       #splash-actions > div { overflow: hidden; min-height: 0; }
-
-      #splash .bx { animation: bx 1.7s linear both; }
-      #splash .by { animation: by 1.7s both; }
-      #splash .bs { animation: bs 1.7s linear both; }
-      #splash .t1, #splash .t1 .by { animation-delay: .035s; }
-      #splash .t2, #splash .t2 .by { animation-delay: .07s; }
-      #splash .racket { animation: swing 1.7s both; }
-      #splash .wave path { stroke-dasharray: 1; animation: draw .8s .5s cubic-bezier(.3,.7,.2,1) both; }
-      #splash .wave path + path { animation-delay: .62s; }
-      #splash .ring { animation: ring .6s .476s ease-out; }
-      #splash .flash { animation: flash .4s .84s ease-out; }
-      #splash .burst { animation: burst .36s .85s ease-out; }
-      #splash .float { animation: float 1.4s 1.8s ease-in-out infinite alternate; }
       #splash.out .float { animation-play-state: paused; }
-      /* Sideways speed is steady; up and down follow gravity, so each bounce is a real arc. */
-      @keyframes bx { 0% { transform: translateX(350px); } 28% { transform: translateX(272px); } 50% { transform: translateX(199px); } 74% { transform: translateX(238px); } 100% { transform: translateX(224px); } }
-      @keyframes by { 0% { transform: translateY(-190px); animation-timing-function: cubic-bezier(.5,0,.9,.6); } 28% { transform: translateY(214px); animation-timing-function: cubic-bezier(.1,.4,.5,1); } 50% { transform: translateY(98px); animation-timing-function: cubic-bezier(.1,.5,.4,1); } 74% { transform: translateY(14px); animation-timing-function: cubic-bezier(.45,0,.4,1); } 100% { transform: translateY(72px); } }
-      @keyframes bs { 0%, 24% { transform: scale(.94, 1.1); } 28% { transform: scale(1.26, .72); } 33%, 47% { transform: scale(.96, 1.06); } 50% { transform: scale(.7, 1.24); } 56%, 100% { transform: none; } }
-      @keyframes swing { 0% { transform: rotate(-118deg); opacity: 0; } 16% { opacity: 1; } 35% { transform: rotate(-100deg); animation-timing-function: cubic-bezier(.6,0,.9,.6); } 50% { transform: rotate(-26deg); animation-timing-function: cubic-bezier(.1,.6,.4,1); } 64% { transform: rotate(-10deg); animation-timing-function: cubic-bezier(.45,0,.3,1); } 100% { transform: rotate(-35deg); } }
-      @keyframes draw { from { stroke-dashoffset: 1; opacity: 0; } 5% { opacity: 1; } to { stroke-dashoffset: 0; } }
-      @keyframes ring { from { transform: scale(.2); opacity: .9; } to { transform: scale(1.6); opacity: 0; } }
-      @keyframes flash { from { transform: scale(.3); opacity: .85; } to { transform: scale(1.5); opacity: 0; } }
-      @keyframes burst { from { transform: scale(.5); opacity: 1; } to { transform: scale(1.4); opacity: 0; } }
       @keyframes slam { from { transform: translateY(24px) skewX(-12deg) scale(.88); opacity: 0; } to { transform: none; opacity: 1; } }
       @keyframes shine { to { background-position: 0 0; } }
       @keyframes lights { from { opacity: 0; } }
-      @keyframes float { to { transform: translateY(-6px); } }
+      #splash .stage { position: relative; width: 300px; height: 220px; flex: none; }
+      #splash .stage > * { position: absolute; }
+      #splash .racket { width: 60px; height: 120px; opacity: 0; transform-origin: 50% 95%; }
+      #splash .racket.r { left: 240px; top: -20px; animation: rr 1.4s both; }
+      #splash .racket.l { left: 0; top: 70px; animation: rl 1.4s both; }
+      #splash .ball { left: 0; top: 0; width: 24px; height: 24px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #f4ffad, #d4f53c 45%, #97b51a); box-shadow: 0 0 18px rgba(212,245,60,.55); opacity: 0; animation: ball 1.4s cubic-bezier(.35,.1,.45,1) both; }
+      #splash .ring { left: 70px; top: 30px; width: 160px; height: 160px; border-radius: 50%; border: 3px solid #d4f53c; opacity: 0; animation: ring .7s 1.2s ease-out forwards; }
+      #splash .logo { left: 75px; top: 35px; width: 150px; height: 150px; border-radius: 50%; box-shadow: 0 0 40px rgba(63,162,255,.35); animation: logo .7s 1.15s cubic-bezier(.2,.9,.3,1.25) backwards; }
+      @keyframes ball { 0% { transform: translate(-70px, 90px); opacity: 1; } 20% { transform: translate(238px, 38px); } 40% { transform: translate(34px, 120px); } 62% { transform: translate(238px, 62px); } 84% { transform: translate(138px, 98px) scale(1); opacity: 1; } 100% { transform: translate(138px, 98px) scale(5); opacity: 0; } }
+      @keyframes rr { 0% { opacity: 0; } 8% { opacity: 1; transform: rotate(0); } 16% { transform: rotate(-24deg); } 20% { transform: rotate(14deg); } 28% { transform: rotate(0); } 56% { transform: rotate(-24deg); } 62% { transform: rotate(14deg); } 70% { transform: rotate(0); } 82% { opacity: 1; } 96%, 100% { opacity: 0; } }
+      @keyframes rl { 0% { opacity: 0; transform: scaleX(-1); } 10% { opacity: 1; transform: scaleX(-1) rotate(0); } 34% { transform: scaleX(-1) rotate(-24deg); } 40% { transform: scaleX(-1) rotate(14deg); } 48% { transform: scaleX(-1) rotate(0); } 82% { opacity: 1; } 96%, 100% { opacity: 0; transform: scaleX(-1); } }
+      @keyframes ring { 0% { transform: scale(.6); opacity: .9; } 100% { transform: scale(1.7); opacity: 0; } }
+      @keyframes logo { from { transform: scale(.15); opacity: 0; filter: blur(8px); } }
     </style>
     <div id="splash">
-      <div class="beams"></div>
-      <svg class="court" viewBox="0 0 400 300" preserveAspectRatio="none" fill="none" stroke="#5fb0ff" stroke-opacity=".2" stroke-width="1.5" aria-hidden="true"><path vector-effect="non-scaling-stroke" d="M120 0 L-60 300 M280 0 L460 300 M200 0 V150 M30 150 H370" /></svg>
-      <svg class="art" viewBox="0 0 320 262" aria-hidden="true">
-        <defs>
-          <linearGradient id="g-face" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff" /><stop offset=".55" stop-color="#eef3fb" /><stop offset="1" stop-color="#bccbe2" /></linearGradient>
-          <linearGradient id="g-grip" x1="0" x2="1"><stop offset="0" stop-color="#e6ff63" /><stop offset="1" stop-color="#a9c722" /></linearGradient>
-          <radialGradient id="g-ball" cx=".36" cy=".3" r=".8"><stop offset="0" stop-color="#f4ffad" /><stop offset=".45" stop-color="#d4f53c" /><stop offset="1" stop-color="#97b51a" /></radialGradient>
-          <radialGradient id="g-flash"><stop offset="0" stop-color="#fbffe0" stop-opacity=".9" /><stop offset="1" stop-color="#d4f53c" stop-opacity="0" /></radialGradient>
-          <linearGradient id="g-wave" gradientUnits="userSpaceOnUse" x1="92" y1="0" x2="300" y2="0"><stop offset="0" stop-color="#1c74c9" /><stop offset=".5" stop-color="#3fa2ff" /><stop offset="1" stop-color="#8fd0ff" /></linearGradient>
-        </defs>
-        <g class="wave" fill="none" stroke-linecap="round">
-          <path pathLength="1" d="M300 226 C262 250 226 244 196 222 C166 200 128 200 92 226" stroke="url(#g-wave)" stroke-width="10" />
-          <path pathLength="1" d="M276 250 C244 262 214 258 190 242 C166 227 140 228 116 244" stroke="#1d5f9f" stroke-width="6" />
-        </g>
-        <g transform="translate(272 236)"><ellipse class="ring" rx="34" ry="9" fill="none" stroke="#d4f53c" stroke-width="2.5" opacity="0" /></g>
-        <g transform="translate(186 208)">
-          <g class="racket" transform="rotate(-35)">
-            <path d="M-5.5 -2 L-5.5 -46 C-12 -62 -45 -74 -45 -112 C-45 -143 -24 -160 0 -160 C24 -160 45 -143 45 -112 C45 -74 12 -62 5.5 -46 L5.5 -2 Z" transform="translate(4 3)" fill="#6f86a8" stroke="#6f86a8" stroke-width="5" stroke-linejoin="round" />
-            <path d="M-5.5 -2 L-5.5 -46 C-12 -62 -45 -74 -45 -112 C-45 -143 -24 -160 0 -160 C24 -160 45 -143 45 -112 C45 -74 12 -62 5.5 -46 L5.5 -2 Z" fill="url(#g-face)" stroke="#fff" stroke-width="4" stroke-linejoin="round" />
-            <path d="M0 -153 C20 -153 38 -139 38 -112 C38 -86 18 -76 8 -64 M0 -153 C-20 -153 -38 -139 -38 -112 C-38 -86 -18 -76 -8 -64" fill="none" stroke="#0f2747" stroke-opacity=".16" stroke-width="2" stroke-linecap="round" />
-            <path d="M0 -72 L-7.5 -56 Q0 -52 7.5 -56 Z" fill="#0f2747" />
-            <path d="M-7 -42 H7 V-2 A4 4 0 0 1 3 2 H-3 A4 4 0 0 1 -7 -2 Z" fill="url(#g-grip)" />
-            <path d="M-7 -32 L7 -37 M-7 -23 L7 -28 M-7 -14 L7 -19 M-7 -5 L7 -10" stroke="#0f2747" stroke-opacity=".35" stroke-width="1.6" />
-            <g fill="#12294a"><circle cx="-13" cy="-134" r="3.9"/><circle cx="0" cy="-134" r="3.9"/><circle cx="13" cy="-134" r="3.9"/><circle cx="-26" cy="-120" r="3.9"/><circle cx="-13" cy="-120" r="3.9"/><circle cx="0" cy="-120" r="3.9"/><circle cx="13" cy="-120" r="3.9"/><circle cx="26" cy="-120" r="3.9"/><circle cx="-26" cy="-106" r="3.9"/><circle cx="-13" cy="-106" r="3.9"/><circle cx="0" cy="-106" r="3.9"/><circle cx="13" cy="-106" r="3.9"/><circle cx="26" cy="-106" r="3.9"/><circle cx="-13" cy="-92" r="3.9"/><circle cx="0" cy="-92" r="3.9"/><circle cx="13" cy="-92" r="3.9"/></g>
-          </g>
-        </g>
-        <g transform="translate(184 100)"><circle class="flash" r="46" fill="url(#g-flash)" opacity="0" /></g>
-        <g transform="translate(190 100)"><path class="burst" d="M0 -28 V-46 M0 28 V46 M21 -19 L33 -31 M21 19 L33 31" stroke="#eaff8a" stroke-width="4" stroke-linecap="round" opacity="0" /></g>
-        <g class="float">
-          <g class="bx t2" transform="translate(224 0)"><g class="by" transform="translate(0 72)"><circle r="13" fill="#d4f53c" opacity=".14" /></g></g>
-          <g class="bx t1" transform="translate(224 0)"><g class="by" transform="translate(0 72)"><circle r="16" fill="#d4f53c" opacity=".24" /></g></g>
-          <g class="bx" transform="translate(224 0)"><g class="by" transform="translate(0 72)"><g class="bs">
-            <circle r="19" fill="url(#g-ball)" />
-            <path d="M-15 -11 C-4 -6 -2 6 -8 17 M8 -17 C2 -6 4 6 15 11" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" />
-          </g></g></g>
-        </g>
-      </svg>
+      <div class="stage" aria-hidden="true">
+        <span class="racket r"><svg viewBox="0 0 60 120"><path d="M27 118V78C16 70 4 60 4 38C4 16 16 4 30 4S56 16 56 38C56 60 44 70 33 78V118Z" fill="#dfe7f3" stroke="#fff" stroke-width="3" /><path d="M25 70Q30 67 35 70L30 80Z" fill="#12294a" /><g fill="#12294a"><circle cx="22" cy="24" r="3" /><circle cx="30" cy="24" r="3" /><circle cx="38" cy="24" r="3" /><circle cx="18" cy="34" r="3" /><circle cx="26" cy="34" r="3" /><circle cx="34" cy="34" r="3" /><circle cx="42" cy="34" r="3" /><circle cx="22" cy="44" r="3" /><circle cx="30" cy="44" r="3" /><circle cx="38" cy="44" r="3" /><circle cx="26" cy="54" r="3" /><circle cx="34" cy="54" r="3" /></g><rect x="25" y="88" width="10" height="30" rx="3" fill="#d4f53c" /></svg></span>
+        <span class="racket l"><svg viewBox="0 0 60 120"><path d="M27 118V78C16 70 4 60 4 38C4 16 16 4 30 4S56 16 56 38C56 60 44 70 33 78V118Z" fill="#dfe7f3" stroke="#fff" stroke-width="3" /><path d="M25 70Q30 67 35 70L30 80Z" fill="#12294a" /><g fill="#12294a"><circle cx="22" cy="24" r="3" /><circle cx="30" cy="24" r="3" /><circle cx="38" cy="24" r="3" /><circle cx="18" cy="34" r="3" /><circle cx="26" cy="34" r="3" /><circle cx="34" cy="34" r="3" /><circle cx="42" cy="34" r="3" /><circle cx="22" cy="44" r="3" /><circle cx="30" cy="44" r="3" /><circle cx="38" cy="44" r="3" /><circle cx="26" cy="54" r="3" /><circle cx="34" cy="54" r="3" /></g><rect x="25" y="88" width="10" height="30" rx="3" fill="#d4f53c" /></svg></span>
+        <span class="ball"></span>
+        <span class="ring"></span>
+        <img class="logo" src="/logo.jpg" alt="" />
+      </div>
       <div class="name"><span>Port City</span><span>Padel Club</span></div>
       <p class="place">O2 Padel at Oxygen Sports Zone</p>
       <div id="splash-actions"></div>
