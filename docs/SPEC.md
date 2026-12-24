@@ -113,3 +113,7 @@ Levels: **Beginner → Intermediate → Advanced → Pro**. Player picks their o
 
 ## Not in scope
 - Change logs, player-entered match results, "book again next week", paying inside the app, SMS from the app.
+
+## Errors and backups
+- Sentry (project port-city-padel) gets error reports from the live app and server only. Phones send them through `/api/st`, which forwards only to our project, so ad blockers don't drop them. Request bodies, cookies, headers, user info and log lines are never sent.
+- The live database can be restored to any minute in the last 30 days with Cloudflare D1 Time Travel.
