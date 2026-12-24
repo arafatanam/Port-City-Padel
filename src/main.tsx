@@ -7,6 +7,7 @@ import App from './App.tsx';
 Sentry.init({
   dsn: 'https://65fcb6e27628457503505c12277c3149@o4512655215034368.ingest.de.sentry.io/4512655221719120',
   enabled: location.hostname === 'portcitypadel.com',
+  tunnel: '/api/st', // via our own server, so ad blockers don't drop reports
   dataCollection: { userInfo: false, cookies: false, httpHeaders: false, httpBodies: [], urlQueryParams: false },
   beforeBreadcrumb: (b) => (b.category === 'console' ? null : b),
 });

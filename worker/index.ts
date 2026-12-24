@@ -1388,6 +1388,19 @@ app.delete('/admin/entries/:id', async (c) => {
   return c.json({ ok: true });
 });
 
+// Error reports from phones come through here, so ad blockers that block sentry.io don't drop them.
+// Only ever forwarded to our own Sentry project.
+app.post('/st', async (c) => {
+  const dsn = c.env.SENTRY_DSN && new URL(c.env.SENTRY_DSN);
+  const body = await c.req.text();
+  if (!dsn || body.length > 500_000) return c.body(null, 204);
+  let head: { dsn?: string } = {};
+  try { head = JSON.parse(body.slice(0, body.indexOf('\n'))); } catch { /* not a report */ }
+  if (head.dsn !== c.env.SENTRY_DSN) return c.body(null, 204);
+  await fetch(`https://${dsn.host}/api${dsn.pathname}/envelope/`, { method: 'POST', body, headers: { 'content-type': 'application/x-sentry-envelope' } });
+  return c.body(null, 204);
+});
+
 app.onError((err, c) => {
   console.error(err);
   Sentry.captureException(err);
