@@ -29,7 +29,7 @@ export function PrivacyLink() {
             <h3>Guests</h3>
             <p>If a host adds your email to invite you, we use it only to send you that game's details and how to get the app.</p>
             <h3>Where it's kept</h3>
-            <p>On Cloudflare's servers, which also send our emails. One cookie keeps you logged in. There are no tracking or ad cookies.</p>
+            <p>On Cloudflare's servers, which also send our emails. One cookie keeps you logged in. There are no tracking or ad cookies. If the app hits an error, a technical report goes to Sentry so we can fix it. It never includes your name, email or number.</p>
             <h3>Your choices</h3>
             <p>Change your name, number, level or photo any time in Profile. Turn notifications off in your phone's settings. To delete your account and your details, ask the Court Manager at the centre or the Club Admin.</p>
           </div>

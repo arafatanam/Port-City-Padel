@@ -1,5 +1,6 @@
 import { Hono, type Context } from 'hono';
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
+import * as Sentry from '@sentry/cloudflare';
 import {
   LEVELS, MAX_PLAYERS, HOLD_MINUTES, SPOT_CLOSE_MINUTES, REMINDER_MINUTES, CALL_MINUTES, OPEN_MINUTES, STEP, BOOK_AHEAD_DAYS, MAX_UPCOMING,
   startAt, validSlot, courtPrice, courtDiscount, repriced, deposit, discountFor, shares, cancelGivesCredit, canDropFree, spotsOpen,
@@ -11,6 +12,7 @@ import { sendPush, pushHostAllowed } from './push.ts';
 import { emailHtml } from './email.ts';
 
 type Env = {
+  SENTRY_DSN?: string;
   DB: D1Database;
   ASSETS: Fetcher;
   EMAIL?: { send(msg: { to: string; from: { name: string; email: string }; subject: string; text: string; html: string }): Promise<unknown> };
@@ -1388,6 +1390,7 @@ app.delete('/admin/entries/:id', async (c) => {
 
 app.onError((err, c) => {
   console.error(err);
+  Sentry.captureException(err);
   return c.json({ error: 'Something went wrong. Try again.' }, 500);
 });
 
@@ -1433,7 +1436,8 @@ async function tick(env: Env) {
   }
 }
 
-export default {
+// Log lines can hold email addresses, so they never go to Sentry; reports carry no names, emails, cookies or IPs.
+export default Sentry.withSentry((env: Env) => ({ dsn: env.SENTRY_DSN || undefined, dataCollection: { userInfo: false, cookies: false, httpHeaders: false, httpBodies: [], urlQueryParams: false }, beforeBreadcrumb: (b) => (b.category === 'console' ? null : b) }), {
   fetch(req: Request, env: Env, ctx: ExecutionContext) {
     const url = new URL(req.url);
     // One address only, so logins and the installed app never split between two sites.
@@ -1441,4 +1445,4 @@ export default {
     return url.pathname.startsWith('/api/') || url.pathname === '/api' ? app.fetch(req, env, ctx) : env.ASSETS.fetch(req);
   },
   scheduled: (_e: ScheduledController, env: Env, ctx: ExecutionContext) => ctx.waitUntil(tick(env)),
-} satisfies ExportedHandler<Env>;
+} satisfies ExportedHandler<Env>);

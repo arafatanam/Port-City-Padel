@@ -3,6 +3,7 @@
   "name": "port-city-padel",
   "main": "./worker/index.ts",
   "compatibility_date": "2026-06-01",
+  "compatibility_flags": ["nodejs_als"], // Sentry needs it to keep each request's errors apart
   "assets": {
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
@@ -32,7 +33,9 @@
     // "on": real email codes. Anything else is test mode (code 000000, demo data allowed).
     "PLAYER_LOGIN": "on",
     // Never log codes instead of emailing them on the live site (.dev.vars turns it on locally).
-    "DEV_LOG_CODES": "0"
+    "DEV_LOG_CODES": "0",
+    // Error reports. A send-only address, safe to publish; .dev.vars blanks it so local testing never reports.
+    "SENTRY_DSN": "https://65fcb6e27628457503505c12277c3149@o4512655215034368.ingest.de.sentry.io/4512655221719120"
   },
   // Set in the dashboard (Settings > Variables and Secrets), not in the repo:
   //   CLUB_ADMIN_PIN, COURT_MANAGER_PIN  6-digit staff PINs (secrets)
