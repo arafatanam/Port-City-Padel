@@ -205,6 +205,19 @@ app.get('/settings', async (c) => {
 });
 
 // Everything below needs a session.
+// Error reports from phones come through here, so ad blockers that block sentry.io don't drop them.
+// Only ever forwarded to our own Sentry project.
+app.post('/st', async (c) => {
+  const dsn = c.env.SENTRY_DSN && new URL(c.env.SENTRY_DSN);
+  const body = await c.req.text();
+  if (!dsn || body.length > 500_000) return c.body(null, 204);
+  let head: { dsn?: string } = {};
+  try { head = JSON.parse(body.slice(0, body.indexOf('\n'))); } catch { /* not a report */ }
+  if (head.dsn !== c.env.SENTRY_DSN) return c.body(null, 204);
+  await fetch(`https://${dsn.host}/api${dsn.pathname}/envelope/`, { method: 'POST', body, headers: { 'content-type': 'application/x-sentry-envelope' } });
+  return c.body(null, 204);
+});
+
 app.use('*', async (c, next) => {
   const token = getCookie(c, 'sid');
   if (!token) return fail(c, 401, 'Log in first.');
@@ -1105,7 +1118,6 @@ app.use('/admin/*', async (c, next) => {
   await next();
 });
 
-// One copy of every kind of email to one address, to check how they look. At most once every 10 minutes.
 // Players only, A to Z. Staff are not listed.
 app.get('/admin/players', async (c) => {
   const term = (c.req.query('q') ?? '').trim().replace(/[%_]/g, ''), level = Number(c.req.query('level')) || 0;
@@ -1386,19 +1398,6 @@ app.delete('/admin/entries/:id', async (c) => {
   if (on) return fail(c, 400, 'The tournament has started. Give their opponents a walkover, or undo the start.');
   await removeEntry(c.env, Number(c.req.param('id')));
   return c.json({ ok: true });
-});
-
-// Error reports from phones come through here, so ad blockers that block sentry.io don't drop them.
-// Only ever forwarded to our own Sentry project.
-app.post('/st', async (c) => {
-  const dsn = c.env.SENTRY_DSN && new URL(c.env.SENTRY_DSN);
-  const body = await c.req.text();
-  if (!dsn || body.length > 500_000) return c.body(null, 204);
-  let head: { dsn?: string } = {};
-  try { head = JSON.parse(body.slice(0, body.indexOf('\n'))); } catch { /* not a report */ }
-  if (head.dsn !== c.env.SENTRY_DSN) return c.body(null, 204);
-  await fetch(`https://${dsn.host}/api${dsn.pathname}/envelope/`, { method: 'POST', body, headers: { 'content-type': 'application/x-sentry-envelope' } });
-  return c.body(null, 204);
 });
 
 app.onError((err, c) => {
