@@ -29,7 +29,8 @@ export const pushSupported = () => 'serviceWorker' in navigator && 'PushManager'
 export const permission = () => (pushSupported() ? Notification.permission : 'denied');
 
 export const swReady = 'serviceWorker' in navigator
-  ? navigator.serviceWorker.register('/sw.js').then(() => navigator.serviceWorker.ready)
+  // Some in-app browsers refuse service workers; the app still works there, just without alerts.
+  ? navigator.serviceWorker.register('/sw.js').then(() => navigator.serviceWorker.ready).catch(() => null)
   : Promise.resolve(null);
 
 function keyBytes(b64: string) {
@@ -49,7 +50,8 @@ export async function syncPush(): Promise<string | null> {
   if (permission() !== 'granted') return null;
   const reg = await swReady;
   const { key } = await api<{ key: string | null }>('/push/key');
-  if (!reg || !key) return 'Notifications are not set up on the server yet.';
+  if (!reg) return "This browser can't show notifications. Open the app from your home screen.";
+  if (!key) return 'Notifications are not set up on the server yet.';
   let sub = await reg.pushManager.getSubscription();
   if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(key) });
   await api('/push/subscribe', { body: sub.toJSON() });
